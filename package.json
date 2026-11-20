@@ -2,7 +2,7 @@
   "name": "i-doms-mobile",
   "version": "0.1.0",
   "private": true,
-  "description": "I-DOMS MES 移动端（微信小程序）",
+  "description": "流程型 MES 移动端（批次指令执行）",
   "scripts": {
     "dev:mp-weixin": "uni -p mp-weixin",
     "build:mp-weixin": "uni build -p mp-weixin",

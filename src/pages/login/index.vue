@@ -2,13 +2,9 @@
   <view class="login-page">
     <view class="brand">
       <view class="brand-text">
-        <text class="logo">I-DOMS</text>
-        <text class="sub">制造执行系统 · 移动端</text>
+        <text class="logo">工业互联</text>
+        <text class="sub">流程型制造执行 · 批次指令</text>
       </view>
-      <view
-        class="mascot"
-        :style="{ backgroundImage: 'url(' + mascotImg + ')' }"
-      />
     </view>
     <view class="form-card">
       <view class="field">
@@ -29,7 +25,6 @@
 import { ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { login } from '@/utils/auth'
-import mascotImg from '@/assets/brand/beng-xiaozhi.png'
 
 const username = ref('admin')
 const password = ref('')
@@ -67,34 +62,16 @@ function handleLogin() {
 <style lang="scss" scoped>
 .login-page {
   min-height: 100vh;
-  background: linear-gradient(160deg, #1677ff 0%, #0958d9 45%, #f5f6f8 45%);
+  background: linear-gradient(160deg, #4e8a82 0%, #307068 45%, #f0f2f5 45%);
   padding: 100rpx 40rpx 48rpx;
 }
 
 .brand {
-  display: flex;
-  flex-direction: row;
-  align-items: flex-start;
-  justify-content: space-between;
   margin-bottom: 40rpx;
-  padding-right: 8rpx;
 }
 
 .brand-text {
-  flex: 1;
-  min-width: 0;
-  padding-top: 28rpx;
-}
-
-.mascot {
-  width: 220rpx;
-  height: 220rpx;
-  flex-shrink: 0;
-  margin-left: 12rpx;
-  margin-top: -12rpx;
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: contain;
+  padding-top: 48rpx;
 }
 
 .logo {

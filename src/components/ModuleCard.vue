@@ -1,6 +1,6 @@
 <template>
   <view class="module-card" @tap="$emit('tap')">
-    <view class="icon-wrap" :style="{ background: mod.color + '18' }">
+    <view v-if="mod.icon" class="icon-wrap" :style="{ background: mod.color + '18' }">
       <text class="icon">{{ mod.icon }}</text>
     </view>
     <text class="title">{{ mod.title }}</text>

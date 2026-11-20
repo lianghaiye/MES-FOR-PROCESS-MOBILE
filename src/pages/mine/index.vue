@@ -17,7 +17,7 @@
       <view class="menu-item" @tap="handleResetMobileDemo">
         <view class="menu-copy">
           <text>重置演示数据</text>
-          <text class="menu-desc">报工、领料、入库、盘点恢复为仓库种子</text>
+          <text class="menu-desc">批次指令、原料批次和交班能耗恢复为演示种子</text>
         </view>
         <text class="arrow">›</text>
       </view>
@@ -27,7 +27,7 @@
       </view>
     </view>
 
-    <text class="version">I-DOMS Mobile v0.1.0</text>
+    <text class="version">流程型 MES v0.1.0</text>
   </view>
 </template>
 
@@ -35,7 +35,8 @@
 import { computed } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { getUser, logout, isLoggedIn } from '@/utils/auth'
-import { resetMobileDemoData } from '@/mock/resetProcessReportDemo'
+import { resetBatchDemo } from '@/store/batchOrderStore'
+import { resetShiftEnergyDemo } from '@/utils/shiftEnergyReportBridge'
 
 const user = computed(() => getUser())
 const avatarText = computed(() => (user.value?.displayName || 'U').slice(0, 1))
@@ -53,13 +54,14 @@ function goLogin() {
 function handleResetMobileDemo() {
   uni.showModal({
     title: '重置演示数据',
-    content: '将清除本机工序报工、领料、入库、盘点缓存（含出库/入库单据与库存批次），恢复为仓库种子数据。登录账号不受影响。此操作不可撤销。',
+    content: '将清除本机批次指令、原料批次和交班能耗的记录，恢复为演示种子。登录账号不受影响。',
     confirmText: '重置',
     confirmColor: '#ff4d4f',
     success(res) {
       if (!res.confirm) return
-      resetMobileDemoData()
-      uni.showToast({ title: '已恢复仓库演示数据', icon: 'success' })
+      resetBatchDemo()
+      resetShiftEnergyDemo()
+      uni.showToast({ title: '已恢复演示数据', icon: 'success' })
       setTimeout(() => {
         uni.reLaunch({ url: '/pages/workbench/index' })
       }, 400)

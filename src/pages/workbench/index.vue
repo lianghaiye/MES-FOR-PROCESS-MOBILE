@@ -18,12 +18,8 @@
             <text class="factory-dot" />
             <text class="factory-text">{{ factoryName }}</text>
           </view>
-          <text class="hero-hint">泵小智陪你高效开工</text>
+          <text class="hero-hint">现场执行批次指令</text>
         </view>
-        <view
-          class="hero-mascot"
-          :style="{ backgroundImage: 'url(' + mascotImg + ')' }"
-        />
       </view>
     </view>
 
@@ -37,15 +33,7 @@
           v-for="mod in modules"
           :key="mod.key"
           :mod="mod"
-          :badge="
-            mod.key === 'qc-task'
-              ? pendingQc
-              : mod.key === 'todo'
-                ? pendingTodo
-                : mod.key === 'approval'
-                  ? pendingApproval
-                  : 0
-          "
+          :badge="mod.key === 'batch-order' ? runningCount : 0"
           @tap="onModuleTap(mod)"
         />
       </view>
@@ -59,13 +47,10 @@ import { onShow } from '@dcloudio/uni-app'
 import ModuleCard from '@/components/ModuleCard.vue'
 import { workbenchModules, openModule } from '@/utils/nav'
 import { getUser, isLoggedIn } from '@/utils/auth'
-import { getMyPendingCount } from '@/mock/myPending'
-import mascotImg from '@/assets/brand/beng-xiaozhi.png'
+import { countRunningOrders } from '@/store/batchOrderStore'
 
 const modules = workbenchModules
-const pendingQc = ref(0)
-const pendingTodo = ref(0)
-const pendingApproval = ref(0)
+const runningCount = ref(0)
 const statusBarHeight = ref(20)
 
 try {
@@ -92,11 +77,7 @@ onShow(() => {
     uni.reLaunch({ url: '/pages/login/index' })
     return
   }
-  const user = getUser()
-  const pending = getMyPendingCount(user)
-  pendingQc.value = pending.qc
-  pendingTodo.value = pending.todo
-  pendingApproval.value = pending.approval
+  runningCount.value = countRunningOrders()
 })
 
 function onModuleTap(mod) {
@@ -115,7 +96,7 @@ function onModuleTap(mod) {
   position: relative;
   overflow: hidden;
   padding: 0 28rpx 12rpx;
-  background: linear-gradient(180deg, #4c9aff 0%, #3b8cff 36%, #1677ff 100%);
+  background: linear-gradient(180deg, #4e8a82 0%, #3d857c 36%, #307068 100%);
 }
 
 .nav {
@@ -226,17 +207,6 @@ function onModuleTap(mod) {
   color: rgba(255, 255, 255, 0.72);
 }
 
-.hero-mascot {
-  width: 220rpx;
-  height: 220rpx;
-  flex-shrink: 0;
-  margin-right: -8rpx;
-  margin-bottom: -4rpx;
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: contain;
-}
-
 .body {
   padding: 28rpx 24rpx 0;
 }
@@ -252,7 +222,7 @@ function onModuleTap(mod) {
   height: 28rpx;
   margin-right: 12rpx;
   border-radius: 8rpx;
-  background: linear-gradient(180deg, #1677ff, #69b1ff);
+  background: #307068;
 }
 
 .section-title {

@@ -20,7 +20,7 @@ export function login(username, password) {
   const user = {
     username: username.trim(),
     displayName: username.trim() === 'admin' ? '管理员' : username.trim(),
-    factory: '默认工厂',
+    factory: '锂盐一厂',
   }
   uni.setStorageSync(TOKEN_KEY, `mock-token-${Date.now()}`)
   uni.setStorageSync(USER_KEY, JSON.stringify(user))

@@ -1,7 +1,7 @@
 {
-  "name": "I-DOMS",
+  "name": "流程型MES",
   "appid": "__UNI__IDOMS_MOBILE",
-  "description": "I-DOMS MES 移动端",
+  "description": "流程型 MES 移动端 · 批次指令执行",
   "versionName": "0.1.0",
   "versionCode": "100",
   "transformPx": false,
@@ -17,7 +17,7 @@
     "lazyCodeLoading": "requiredComponents"
   },
   "h5": {
-    "title": "I-DOMS 移动端",
+    "title": "流程型 MES",
     "router": {
       "mode": "hash",
       "base": "./"

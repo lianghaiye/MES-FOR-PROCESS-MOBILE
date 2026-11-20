@@ -1,7 +1,7 @@
 <script>
 export default {
   onLaunch() {
-    console.log('I-DOMS Mobile launched')
+    console.log('工业互联 Mobile launched')
   },
 }
 </script>
