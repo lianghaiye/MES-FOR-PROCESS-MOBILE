@@ -6,8 +6,8 @@
 
 ```
 CURSOR/
-├── i-doms-web/      # PC 端
-└── i-doms-mobile/   # 移动端（本项目）
+├── MES-for-PROCESS/         # PC 端 Web
+└── MES-FOR-PROCESS-MOBILE/  # 移动端（本项目）
 ```
 
 ## 功能模块
@@ -26,7 +26,7 @@ CURSOR/
 ## 安装与运行
 
 ```bash
-cd i-doms-mobile
+cd MES-FOR-PROCESS-MOBILE
 npm install
 
 # 编译到微信小程序
@@ -47,15 +47,18 @@ npm run dev:h5
 
 ### GitHub Pages 在线预览
 
-地址：**https://lianghaiye.github.io/MES-mobile/**
+地址：**https://lianghaiye.github.io/MES-FOR-PROCESS-MOBILE/**
+
+- 代码仓库：https://github.com/lianghaiye/MES-FOR-PROCESS-MOBILE  
+- 配套 Web：https://github.com/lianghaiye/MES-for-PROCESS  
 
 仓库已配置 GitHub Actions（`.github/workflows/deploy-github-pages.yml`），推送 `main` 后会自动构建 H5 并发布。
 
 **首次请在 GitHub 仓库设置中启用 Pages：**
 
 1. 打开 **Settings → Pages**
-2. **Build and deployment → Source** 选择 **GitHub Actions**
-3. 等待工作流跑完后刷新上述链接
+2. **Build and deployment → Source** 选择 **GitHub Actions**（不要点 Jekyll / Static HTML 的 Configure）
+3. 在 Actions 中运行 **Deploy H5 to GitHub Pages**，成功后刷新上述链接
 
 > 说明：微信小程序请用微信开发者工具导入 `dist/dev/mp-weixin`；GitHub Pages 仅用于 H5 浏览器预览，不是小程序运行环境。
 
