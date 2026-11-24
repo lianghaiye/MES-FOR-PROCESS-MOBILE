@@ -83,6 +83,11 @@ export const QC_TASK_RESULT = {
 }
 
 export const inspectMethodOptions = ['抽检', '全检']
+export const processInspectMethodOptions = ['取样送检', '在线检测', '留样复验']
+
+function isProcessAssayBizScope(bizScope) {
+  return bizScope === '生产过程检' || bizScope === '成品检'
+}
 
 const DEFAULT_CONCLUSION_OPTIONS = [
   { value: '合格', result: QC_TASK_RESULT.PASS },
@@ -179,21 +184,22 @@ function normalizeConclusionItems(items) {
   return DEFAULT_CONCLUSION_OPTIONS.map((o) => ({ ...o }))
 }
 
-function buildSystemFields(sheetConclusionOptionItems, inspectQty) {
+function buildSystemFields(sheetConclusionOptionItems, inspectQty, bizScope) {
   const items = normalizeConclusionItems(sheetConclusionOptionItems)
+  const process = isProcessAssayBizScope(bizScope)
   return [
     {
       code: 'QC_INSPECT_METHOD',
       name: '质检方式',
       type: 'radio',
       required: true,
-      options: [...inspectMethodOptions],
-      defaultValue: '抽检',
+      options: process ? [...processInspectMethodOptions] : [...inspectMethodOptions],
+      defaultValue: process ? '取样送检' : '抽检',
       isPresetInspectMethod: true,
     },
     {
       code: 'QC_INSPECT_QTY',
-      name: '质检数量',
+      name: process ? '取样量' : '质检数量',
       type: 'number',
       required: true,
       defaultValue: inspectQty,
@@ -237,7 +243,7 @@ function ensureConclusionField(fields = [], sheetConclusionOptionItems) {
   return list
 }
 
-function hydrateLine(line = {}) {
+function hydrateLine(line = {}, bizScope) {
   if (Array.isArray(line.templateFields) && line.templateFields.length) {
     return {
       ...line,
@@ -269,7 +275,7 @@ function hydrateLine(line = {}) {
     ...line,
     productName: line.productName || line.itemName,
     templateName: line.templateName || '系统通用模板',
-    templateFields: buildSystemFields(line.sheetConclusionOptionItems, inspectQty),
+    templateFields: buildSystemFields(line.sheetConclusionOptionItems, inspectQty, bizScope),
   }
 }
 
@@ -277,7 +283,7 @@ function hydrateTask(task = {}) {
   return {
     ...task,
     qcStatus: normalizeStatus(task.qcStatus),
-    lineItems: (task.lineItems || []).map((l) => hydrateLine(l)),
+    lineItems: (task.lineItems || []).map((l) => hydrateLine(l, task.bizScope)),
   }
 }
 
