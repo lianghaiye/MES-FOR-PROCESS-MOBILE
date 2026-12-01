@@ -52,6 +52,7 @@ import { onLoad, onShow } from '@dcloudio/uni-app'
 import StatusTag from '@/components/StatusTag.vue'
 import { explainScan, getOrder, listSelectableBatches, postFeed } from '@/store/batchOrderStore'
 import { batchStatusLabel, calculatedQty, referenceText } from '@/utils/batchExecution'
+import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 
 const orderId = ref('')
@@ -122,8 +123,17 @@ function matchScan() {
   uni.showToast({ title: '已选中 ' + result.batch.batchNo, icon: 'none' })
 }
 
+function assertCanFeed() {
+  const user = getUser()
+  const step = order.value?.steps?.find((row) => row.stepNo === Number(stepNo.value))
+  if (!orderVisibleToUser(order.value, user) || !canOperateStep(step, user)) {
+    throw new Error('非本岗阶段，不可投料')
+  }
+}
+
 function submit() {
   try {
+    assertCanFeed()
     postFeed({
       orderId: orderId.value,
       stepNo: stepNo.value,

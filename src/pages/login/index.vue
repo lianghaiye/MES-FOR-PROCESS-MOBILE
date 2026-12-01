@@ -16,7 +16,7 @@
         <input v-model="password" class="input" password placeholder="请输入密码" />
       </view>
       <button class="btn-primary" @tap="handleLogin">登录</button>
-      <text class="tip">演示账号：admin / 任意密码</text>
+      <text class="tip">{{ accountTip }}</text>
     </view>
   </view>
 </template>
@@ -24,11 +24,12 @@
 <script setup>
 import { ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import { login } from '@/utils/auth'
+import { DEMO_ACCOUNT_TIP, login } from '@/utils/auth'
 
 const username = ref('admin')
 const password = ref('')
 const redirectUrl = ref('')
+const accountTip = DEMO_ACCOUNT_TIP
 
 onLoad((query) => {
   if (query.redirect) {
@@ -128,8 +129,9 @@ function handleLogin() {
 .tip {
   display: block;
   margin-top: 24rpx;
-  text-align: center;
-  font-size: 24rpx;
+  text-align: left;
+  font-size: 22rpx;
+  line-height: 1.6;
   color: $text-secondary;
 }
 </style>

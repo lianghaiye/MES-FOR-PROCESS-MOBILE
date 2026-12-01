@@ -77,6 +77,11 @@ onShow(() => {
     uni.reLaunch({ url: '/pages/login/index' })
     return
   }
+  const row = getUser()
+  if (row && !row.seeAll && !(row.positions || []).length) {
+    uni.reLaunch({ url: '/pages/login/index' })
+    return
+  }
   runningCount.value = countRunningOrders()
 })
 

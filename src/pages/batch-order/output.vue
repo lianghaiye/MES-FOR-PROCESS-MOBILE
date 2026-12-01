@@ -18,6 +18,7 @@ import { reactive, ref, computed } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { getOrder, postOutput } from '@/store/batchOrderStore'
 import { outputExpectedQty } from '@/utils/batchExecution'
+import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 
 const orderId = ref('')
@@ -54,11 +55,15 @@ function expectedText(output) {
 
 function submit() {
   try {
+    const user = getUser()
+    if (!orderVisibleToUser(order.value, user) || !canOperateStep(step.value, user)) {
+      throw new Error('非本岗阶段，不可产出过账')
+    }
     const rows = (step.value?.outputs || []).map((output) => ({
       outputId: output.id,
       qty: qtyMap[output.id],
     }))
-    postOutput(orderId.value, stepNo.value, rows, getUser()?.displayName || '')
+    postOutput(orderId.value, stepNo.value, rows, user?.displayName || '')
     uni.showToast({ title: '产出已过账', icon: 'success' })
     setTimeout(() => uni.navigateBack(), 400)
   } catch (error) {

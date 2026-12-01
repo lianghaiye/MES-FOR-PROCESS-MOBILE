@@ -15,8 +15,11 @@ import {
   nowStamp,
   todayStamp,
 } from '@/utils/batchExecution'
+import { filterOrdersForUser } from '@/utils/batchVisibility'
+import { getUser } from '@/utils/auth'
 
-const STORAGE_KEY = 'mes_process_batch_execution_v1'
+/** v3：列表展示产品编码；不再把「整批/槽次」当对外字段 */
+const STORAGE_KEY = 'mes_process_batch_execution_v3'
 
 let state = null
 
@@ -57,7 +60,11 @@ export function resetBatchDemo() {
   return state
 }
 
-export function listOrders() {
+export function listOrders(user = getUser()) {
+  return filterOrdersForUser(ensure().orders, user)
+}
+
+export function listAllOrders() {
   return ensure().orders
 }
 
@@ -65,8 +72,15 @@ export function getOrder(id) {
   return ensure().orders.find((row) => row.id === id) || null
 }
 
-export function countRunningOrders() {
-  return listOrders().filter((row) => row.status === 'running').length
+/** 详情入口：本岗不可见则返回 null */
+export function getVisibleOrder(id, user = getUser()) {
+  const order = getOrder(id)
+  if (!order) return null
+  return filterOrdersForUser([order], user)[0] || null
+}
+
+export function countRunningOrders(user = getUser()) {
+  return listOrders(user).filter((row) => row.status === 'running').length
 }
 
 export function listSelectableBatches(itemId) {

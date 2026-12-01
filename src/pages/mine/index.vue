@@ -6,6 +6,8 @@
         <text class="name">{{ user?.displayName || '未登录' }}</text>
         <text class="meta">账号：{{ user?.username || '-' }}</text>
         <text class="meta">工厂：{{ user?.factory || '-' }}</text>
+        <text class="meta">岗位：{{ positionText }}</text>
+        <text class="meta">工作中心：{{ workCenterText }}</text>
       </view>
     </view>
 
@@ -40,9 +42,25 @@ import { resetShiftEnergyDemo } from '@/utils/shiftEnergyReportBridge'
 
 const user = computed(() => getUser())
 const avatarText = computed(() => (user.value?.displayName || 'U').slice(0, 1))
+const positionText = computed(() => {
+  if (user.value?.seeAll) return '全部（管理员）'
+  const list = user.value?.positions || []
+  return list.length ? list.join('、') : '—'
+})
+const workCenterText = computed(() => {
+  if (user.value?.seeAll) return '全部'
+  const list = user.value?.workCenters || []
+  return list.length ? list.join('、') : '—'
+})
 
 onShow(() => {
   if (!isLoggedIn()) {
+    uni.reLaunch({ url: '/pages/login/index' })
+    return
+  }
+  const row = getUser()
+  if (row && !row.seeAll && !(row.positions || []).length) {
+    logout()
     uni.reLaunch({ url: '/pages/login/index' })
   }
 })
