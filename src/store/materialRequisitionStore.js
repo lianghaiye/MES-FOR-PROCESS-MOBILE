@@ -5,45 +5,33 @@ import {
   mergeMaterialLines,
   mergeMaterialLinesWithSources,
 } from '@/utils/workOrderEbomMaterials'
+import { createMobileMaterialReqSeed } from '@/mock/mobileMaterialReqSeed'
 
 const STORAGE_KEY = 'i_doms_mobile_material_reqs'
 const SEED_VERSION_KEY = 'i_doms_mobile_material_reqs_seed_v'
-const SEED_VERSION = '2'
+const SEED_VERSION = '8'
+
+function isLegacyMaterialReqSeed(row) {
+  const id = String(row?.id || '')
+  return id.startsWith('mr-seed-') || id.startsWith('mr-mu-flow-') || id.startsWith('mr-seed-applied')
+}
+
+function mergeProcessMaterialReqSeeds(items) {
+  const seeds = createMobileMaterialReqSeed()
+  const seedIds = new Set(seeds.map((row) => row.id))
+  const kept = (items || []).filter((row) => {
+    if (seedIds.has(row.id)) return false
+    if (isLegacyMaterialReqSeed(row)) return false
+    return true
+  })
+  return [...seeds, ...kept]
+}
 
 function ensureSeedReqs() {
   try {
     if (uni.getStorageSync(SEED_VERSION_KEY) === SEED_VERSION) return
-    const existing = loadReqs()
-    const hasDemo = existing.some((r) => r.id === 'mr-seed-applied-1')
-    if (!hasDemo) {
-      existing.unshift({
-        id: 'mr-seed-applied-1',
-        reqNo: 'LL-SEED-001',
-        mode: 'work-order',
-        workOrderId: 'wo-mock-1',
-        workOrderCode: 'WO-062',
-        workOrderName: '立式多级离心泵生产',
-        workOrderIds: ['wo-mock-1'],
-        workOrders: [{ id: 'wo-mock-1', code: 'WO-062', productName: '立式多级离心泵', scheduleQty: 10 }],
-        salesOrderNo: '1-20260602-001',
-        productName: '立式多级离心泵',
-        orderCategory: '生产工单',
-        workshop: '机加车间',
-        receiveWarehouse: '库线边仓',
-        remark: '演示：已申请领料标记',
-        lineCount: 1,
-        totalQty: 10,
-        lines: [],
-        outboundId: '',
-        outboundDocNo: '',
-        outboundStatus: '待处理',
-        auditStatus: '审核通过',
-        rejectReason: '',
-        applicant: '演示用户',
-        createdAt: '2026-08-11 09:00',
-      })
-      saveReqs(existing)
-    }
+    const seeded = mergeProcessMaterialReqSeeds(loadReqs())
+    saveReqs(seeded)
     uni.setStorageSync(SEED_VERSION_KEY, SEED_VERSION)
   } catch {
     /* ignore */
@@ -72,9 +60,8 @@ function currentUserName() {
 
 function modeLabel(mode) {
   if (mode === 'quick') return '快速领料'
-  if (mode === 'sales-order') return '订单领料'
-  if (mode === 'batch-work-order') return '工单领料'
-  return '工单领料'
+  if (mode === 'batch-order') return '批次领料'
+  return '领料'
 }
 
 function resolveBatchSourceOrderNo(payload) {
@@ -89,6 +76,11 @@ function resolveBatchSourceOrderNo(payload) {
 }
 
 function resolveLineSourceDocNo(payload, line) {
+  if (payload.mode === 'batch-order') {
+    const nos = line.sourceBatchNos || []
+    if (nos.length) return nos.join('、')
+    return payload.workOrderCode || ''
+  }
   if (payload.mode !== 'batch-work-order' && payload.mode !== 'sales-order') {
     return payload.workOrderCode || payload.salesOrderNo || ''
   }
@@ -139,8 +131,29 @@ export function listMaterialRequisitions({ keyword = '' } = {}) {
   ensureSeedReqs()
   return loadReqs()
     .map(enrichRequisition)
+    .filter((row) => row.mode === 'quick' || row.mode === 'batch-order')
     .filter((row) => matchesReqKeyword(row, keyword))
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+}
+
+/** 已提交过批次领料的指令号（含待审核、通过、驳回） */
+export function listAppliedBatchNos() {
+  const nos = new Set()
+  listMaterialRequisitions()
+    .filter((row) => row.mode === 'batch-order')
+    .forEach((row) => {
+      String(row.workOrderCode || '')
+        .split(/[、,，]/)
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .forEach((no) => nos.add(no))
+      ;(row.lines || []).forEach((line) => {
+        ;(line.sourceBatchNos || []).forEach((no) => {
+          if (no) nos.add(String(no))
+        })
+      })
+    })
+  return nos
 }
 
 export function getMaterialRequisitionById(id) {
@@ -201,7 +214,7 @@ function enrichRequisition(row) {
 
 /**
  * @param {object} payload
- * @param {'work-order'|'quick'|'batch-work-order'|'sales-order'} payload.mode
+ * @param {'work-order'|'quick'|'batch-work-order'|'batch-order'|'sales-order'} payload.mode
  */
 export function submitMaterialRequisition(payload) {
   const isMulti = payload.mode === 'batch-work-order' || payload.mode === 'sales-order'
@@ -214,6 +227,12 @@ export function submitMaterialRequisition(payload) {
     if (!Number(line.shipQty) || Number(line.shipQty) <= 0) {
       return { ok: false, message: `「${line.itemName || line.itemCode}」领料数量须大于 0` }
     }
+    if (!line.shipWarehouse) {
+      return { ok: false, message: `「${line.itemName || line.itemCode}」请选择出库位置` }
+    }
+  }
+  if (!payload.receiveWarehouse) {
+    return { ok: false, message: '请选择领入位置' }
   }
 
   const existing = loadReqs()
@@ -262,7 +281,12 @@ export function submitMaterialRequisition(payload) {
         shipWarehouse: line.shipWarehouse || payload.warehouse || '',
         stockQty: line.warehouseStockQty ?? null,
         warehouseStockQty: line.warehouseStockQty ?? null,
-        lineSource: line.lineSource === 'EBOM' ? '工单领料' : '手工添加',
+        lineSource:
+          line.lineSource === '批次指令'
+            ? '批次指令'
+            : line.lineSource === 'EBOM'
+              ? '工单领料'
+              : line.lineSource || '手工添加',
         sourceDocNo: resolveLineSourceDocNo(payload, line),
         itemId: line.itemId || '',
         sourceWorkOrders: line.sourceWorkOrders || [],
@@ -296,6 +320,8 @@ export function submitMaterialRequisition(payload) {
     drawingNo: payload.drawingNo || '',
     orderCategory: payload.orderCategory || '',
     workshop,
+    receivePlaceKind: payload.receivePlaceKind || '',
+    receiveLocationId: payload.receiveLocationId || '',
     receiveWarehouse: payload.receiveWarehouse || '',
     remark: payload.remark || '',
     lineCount: lines.length,

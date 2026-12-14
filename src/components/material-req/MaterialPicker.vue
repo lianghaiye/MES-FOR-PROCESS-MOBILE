@@ -8,7 +8,7 @@
       <input
         v-model="keyword"
         class="search-input"
-        placeholder="搜索编码 / 名称 / 图号"
+        placeholder="搜索编码 / 名称 / 规格"
         confirm-type="search"
       />
       <scroll-view scroll-y class="picker-list">
@@ -16,38 +16,59 @@
           v-for="item in filtered"
           :key="item.id"
           class="picker-row"
-          @tap="selectItem(item)"
+          :class="{ active: selectedIds.has(item.id) }"
+          @tap="toggleItem(item)"
         >
+          <view class="check" :class="{ on: selectedIds.has(item.id) }">
+            <text v-if="selectedIds.has(item.id)" class="check-mark">✓</text>
+          </view>
           <view class="picker-info">
             <text class="picker-name">{{ item.name }}</text>
             <text class="picker-meta">{{ item.code }} · {{ item.spec || '—' }}</text>
-            <text v-if="item.drawingNo" class="picker-drawing">图号：{{ item.drawingNo }}</text>
           </view>
-          <text class="picker-add">添加</text>
         </view>
         <view v-if="!filtered.length" class="empty">暂无匹配物料</view>
       </scroll-view>
+      <view class="picker-foot">
+        <text class="picked">已选 {{ selectedItems.length }} 项</text>
+        <button class="confirm" :disabled="!selectedItems.length" @tap="confirm">
+          确定{{ selectedItems.length ? ` (${selectedItems.length})` : '' }}
+        </button>
+      </view>
     </view>
   </view>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
-import { searchProductMaterials } from '@/mock/productMaterialInfo'
+import { searchProcessMaterials } from '@/mock/processMaterialCatalog'
 
 const emit = defineEmits(['select', 'close'])
 
 const keyword = ref('')
+const selectedIds = ref(new Set())
 
-const filtered = computed(() => searchProductMaterials(keyword.value).slice(0, 50))
+const filtered = computed(() => searchProcessMaterials(keyword.value).slice(0, 50))
 
-function selectItem(item) {
-  emit('select', item)
+const selectedItems = computed(() =>
+  searchProcessMaterials('').filter((item) => selectedIds.value.has(item.id)),
+)
+
+function toggleItem(item) {
+  const next = new Set(selectedIds.value)
+  if (next.has(item.id)) next.delete(item.id)
+  else next.add(item.id)
+  selectedIds.value = next
+}
+
+function confirm() {
+  if (!selectedItems.value.length) return
+  emit('select', selectedItems.value)
 }
 </script>
 
 <style lang="scss" scoped>
-$primary: #1677ff;
+$primary: #307068;
 
 .picker-mask {
   position: fixed;
@@ -104,10 +125,64 @@ $primary: #1677ff;
 
 .picker-row {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  gap: 16rpx;
   padding: 24rpx 0;
   border-bottom: 1rpx solid #f0f0f0;
+}
+
+.picker-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.check {
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 8rpx;
+  border: 2rpx solid #c9cdd4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.check.on {
+  background: $primary;
+  border-color: $primary;
+}
+
+.check-mark {
+  color: #fff;
+  font-size: 22rpx;
+  line-height: 1;
+}
+
+.picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24rpx;
+  padding-top: 16rpx;
+  flex-shrink: 0;
+}
+
+.picked {
+  font-size: 26rpx;
+  color: #4e5969;
+}
+
+.confirm {
+  margin: 0;
+  background: $primary;
+  color: #fff;
+  font-size: 28rpx;
+  border-radius: 12rpx;
+}
+
+.confirm[disabled] {
+  background: #c9cdd4;
+  color: #fff;
 }
 
 .picker-name {
@@ -121,20 +196,6 @@ $primary: #1677ff;
   font-size: 24rpx;
   color: #8c8c8c;
   margin-top: 6rpx;
-}
-
-.picker-drawing {
-  display: block;
-  font-size: 24rpx;
-  color: #595959;
-  margin-top: 4rpx;
-}
-
-.picker-add {
-  color: $primary;
-  font-size: 26rpx;
-  flex-shrink: 0;
-  margin-left: 16rpx;
 }
 
 .empty {

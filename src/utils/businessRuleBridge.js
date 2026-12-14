@@ -45,3 +45,38 @@ export function isParallelTaskDispatch() {
   if (isMinimalReportMode()) return true
   return !isSequentialProcessTaskEnabled()
 }
+
+/** 与 Web「确认本步投料产出门禁」共用 i_doms_function_params */
+const BATCH_STEP_CONFIRM_POST_GATE = {
+  FEED: 'feed',
+  OUTPUT: 'output',
+  UNLIMITED: 'unlimited',
+  BOTH: 'both',
+}
+
+export function getBatchStepConfirmPostGate() {
+  const value = readStorage(FUNCTION_PARAM_KEY)?.batchStepConfirmPostGate
+  if (value === BATCH_STEP_CONFIRM_POST_GATE.OUTPUT) return value
+  if (value === BATCH_STEP_CONFIRM_POST_GATE.UNLIMITED) return value
+  if (value === BATCH_STEP_CONFIRM_POST_GATE.BOTH) return value
+  return BATCH_STEP_CONFIRM_POST_GATE.FEED
+}
+
+export function batchStepConfirmRequiresFeed() {
+  const mode = getBatchStepConfirmPostGate()
+  return (
+    mode === BATCH_STEP_CONFIRM_POST_GATE.FEED || mode === BATCH_STEP_CONFIRM_POST_GATE.BOTH
+  )
+}
+
+export function batchStepConfirmRequiresOutput() {
+  const mode = getBatchStepConfirmPostGate()
+  return (
+    mode === BATCH_STEP_CONFIRM_POST_GATE.OUTPUT || mode === BATCH_STEP_CONFIRM_POST_GATE.BOTH
+  )
+}
+
+/** 与 Web「批次阶段时序确认」同一开关 */
+export function isSequentialBatchStepEnabledFromParams() {
+  return readStorage(FUNCTION_PARAM_KEY)?.enableSequentialBatchStep === true
+}

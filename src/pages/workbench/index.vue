@@ -18,7 +18,7 @@
             <text class="factory-dot" />
             <text class="factory-text">{{ factoryName }}</text>
           </view>
-          <text class="hero-hint">现场执行批次指令</text>
+          <text class="hero-hint">批次指令、设备任务、领料、化验和审批</text>
         </view>
       </view>
     </view>
@@ -33,7 +33,7 @@
           v-for="mod in modules"
           :key="mod.key"
           :mod="mod"
-          :badge="mod.key === 'batch-order' ? runningCount : 0"
+          :badge="badgeOf(mod)"
           @tap="onModuleTap(mod)"
         />
       </view>
@@ -48,9 +48,18 @@ import ModuleCard from '@/components/ModuleCard.vue'
 import { workbenchModules, openModule } from '@/utils/nav'
 import { getUser, isLoggedIn } from '@/utils/auth'
 import { countRunningOrders } from '@/store/batchOrderStore'
+import { getPendingQcCount, ensureSharedQcDemoSeed } from '@/mock/qcTask'
+import { getPendingApprovalCount, ensureApprovalDemoSeed } from '@/mock/approval'
+import {
+  ensureEquipmentDemoSeed,
+  getEquipmentPendingCounts,
+} from '@/utils/equipmentTaskBridge'
 
 const modules = workbenchModules
 const runningCount = ref(0)
+const qcCount = ref(0)
+const approvalCount = ref(0)
+const equipmentCount = ref(0)
 const statusBarHeight = ref(20)
 
 try {
@@ -83,7 +92,22 @@ onShow(() => {
     return
   }
   runningCount.value = countRunningOrders()
+  ensureSharedQcDemoSeed()
+  ensureApprovalDemoSeed()
+  ensureEquipmentDemoSeed()
+  qcCount.value = getPendingQcCount()
+  approvalCount.value = getPendingApprovalCount()
+  const eqCounts = getEquipmentPendingCounts() || {}
+  equipmentCount.value = Number(eqCounts.total || 0)
 })
+
+function badgeOf(mod) {
+  if (mod.key === 'batch-order') return runningCount.value
+  if (mod.key === 'qc-task') return qcCount.value
+  if (mod.key === 'approval') return approvalCount.value
+  if (mod.key === 'equipment-task') return equipmentCount.value
+  return 0
+}
 
 function onModuleTap(mod) {
   openModule(mod)
@@ -93,7 +117,7 @@ function onModuleTap(mod) {
 <style lang="scss" scoped>
 .workbench {
   min-height: 100vh;
-  background: $bg-page;
+  background: #f5f6f8;
   padding-bottom: 32rpx;
 }
 
@@ -227,7 +251,7 @@ function onModuleTap(mod) {
   height: 28rpx;
   margin-right: 12rpx;
   border-radius: 8rpx;
-  background: #307068;
+  background: linear-gradient(180deg, #307068, #7eb8b0);
 }
 
 .section-title {

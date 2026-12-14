@@ -1,5 +1,12 @@
 /** 流程型批次指令执行规则。纯函数，供页面与校验脚本共用。 */
 
+import { assertExecutionEquipment } from '../mock/stepEquipment.js'
+import {
+  batchStepConfirmRequiresFeed,
+  batchStepConfirmRequiresOutput,
+} from './businessRuleBridge.js'
+import { normalizeDownstreamSpawn } from './downstreamSpawn.js'
+
 export const ORDER_STATUS_LABEL = {
   pending_release: '待下发',
   running: '执行中',
@@ -50,26 +57,144 @@ export function isExpired(batch, today) {
   return batch.expiryDate <= today
 }
 
-export function feedBlockReason(batch, itemId, today) {
+/** 投料来源：线边新料 / 回流料（对齐 Web） */
+export const FEED_SOURCES = {
+  FRESH: 'fresh',
+  RECYCLE: 'recycle',
+}
+
+export function normalizeFeedSource(value) {
+  return String(value || '').trim() === FEED_SOURCES.RECYCLE
+    ? FEED_SOURCES.RECYCLE
+    : FEED_SOURCES.FRESH
+}
+
+const SIDE_STATUSES = new Set([
+  'await_reuse',
+  'await_reextract',
+  'await_decide',
+  'await_staging',
+  'await_inbound',
+])
+
+export function feedBlockReason(batch, itemId, today, options = {}) {
   if (!batch) return '原料批次不存在'
   if (itemId && batch.itemId !== itemId) return '不是本步物料'
-  if (batch.status === 'pending') return '待检批次不能投料'
-  if (batch.status === 'rejected') return '不合格批次不能投料'
-  if (batch.status === 'expired' || isExpired(batch, today)) return '过期批次不能投料'
-  if (batch.status !== 'released' && batch.status !== 'concession') return '只能投合格或让步接收批次'
   if (!(Number(batch.qty) > 0)) return '批次库存不足'
+  if (batch.status === 'expired' || isExpired(batch, today)) return '过期批次不能投料'
+  if (batch.status === 'rejected') return '不合格批次不能投料'
+
+  const source = normalizeFeedSource(options.source)
+  if (source === FEED_SOURCES.RECYCLE) {
+    if (batch.status === 'await_reuse' || batch.status === 'await_staging') return ''
+    return '回流料只能投待回用批次'
+  }
+
+  if (SIDE_STATUSES.has(batch.status)) return '线边新料不能投回流/待处理批次'
+  if (batch.status === 'pending') return '待检批次不能投料'
+  if (batch.status !== 'released' && batch.status !== 'concession') {
+    return '只能投合格或让步接收批次'
+  }
   return ''
 }
 
-export function listFeedableBatches(batches, itemId, today) {
+/** 投料扣减：自主选批 / 库位近效先出 FEFO / 两者皆可（对齐 Web） */
+export const FEED_DEDUCT_MODES = {
+  BATCH_PICK: 'batch_pick',
+  LOCATION_FIFO: 'location_fifo',
+  EITHER: 'either',
+}
+
+export function normalizeFeedDeductMode(value) {
+  const text = String(value || '').trim()
+  if (text === FEED_DEDUCT_MODES.LOCATION_FIFO) return FEED_DEDUCT_MODES.LOCATION_FIFO
+  if (text === FEED_DEDUCT_MODES.EITHER || text === 'both') return FEED_DEDUCT_MODES.EITHER
+  return FEED_DEDUCT_MODES.BATCH_PICK
+}
+
+export function listFeedableBatches(batches, itemId, today, options = {}) {
+  const locationId = String(options.locationId || '').trim()
+  const source = normalizeFeedSource(options.source)
   return (batches || [])
-    .filter((batch) => !feedBlockReason(batch, itemId, today))
+    .filter((batch) => {
+      if (feedBlockReason(batch, itemId, today, { source })) return false
+      if (locationId && String(batch.locationId || '').trim() !== locationId) return false
+      return true
+    })
     .sort((a, b) => {
       const ae = a.expiryControl && a.expiryDate ? a.expiryDate : '9999-99-99'
       const be = b.expiryControl && b.expiryDate ? b.expiryDate : '9999-99-99'
       if (ae !== be) return ae < be ? -1 : 1
       return String(a.inboundAt || '').localeCompare(String(b.inboundAt || ''))
     })
+}
+
+/** 某物料可走库位 FEFO 的来源仓/罐（带可扣量） */
+export function listFeedSourceLocations(batches, locations, itemId, today, options = {}) {
+  const source = normalizeFeedSource(options.source)
+  const feedable = listFeedableBatches(batches, itemId, today, { source })
+  const qtyByLoc = new Map()
+  feedable.forEach((batch) => {
+    const id = String(batch.locationId || '').trim()
+    if (!id) return
+    qtyByLoc.set(id, round3((qtyByLoc.get(id) || 0) + Number(batch.qty || 0)))
+  })
+  const unit = feedable[0]?.unit || 'kg'
+  return (locations || [])
+    .filter((loc) => qtyByLoc.has(loc.id))
+    .map((loc) => {
+      const qty = qtyByLoc.get(loc.id) || 0
+      const kindLabel = loc.kind === 'tank' ? '储罐' : '仓库'
+      return {
+        id: loc.id,
+        name: loc.name,
+        kind: loc.kind === 'tank' ? 'tank' : 'silo',
+        qty,
+        unit,
+        label: `${loc.name}（${kindLabel} · 可扣 ${qty}${unit}）`,
+      }
+    })
+}
+
+/**
+ * 按库位近效先出拆分投料量；过期批不参与。
+ * options.locationId 必填时仅在该库位/罐内扣。
+ */
+export function planFeedFifoAllocations(batches, itemId, qty, today, options = {}) {
+  const need = round3(qty)
+  if (!(need > 0)) return []
+  const locationId = String(options.locationId || '').trim()
+  if (!locationId) throw new Error('请选择来源库位（储罐/仓库）')
+  const source = normalizeFeedSource(options.source)
+  const candidates = listFeedableBatches(batches, itemId, today, { locationId, source })
+  const sample = candidates[0] || (batches || []).find((row) => row.itemId === itemId)
+  const name = sample?.itemName || itemId || '物料'
+  const locName =
+    options.locationName ||
+    sample?.locationName ||
+    locationId
+  let left = need
+  const rows = []
+  for (const batch of candidates) {
+    if (left <= 1e-9) break
+    const available = round3(Number(batch.qty) || 0)
+    if (!(available > 0)) continue
+    const take = round3(Math.min(available, left))
+    rows.push({
+      batchId: batch.id,
+      batchNo: batch.batchNo,
+      qty: take,
+      content: batch.content,
+      locationId: batch.locationId,
+      locationName: batch.locationName || locName,
+    })
+    left = round3(left - take)
+  }
+  if (left > 1e-9) {
+    const have = round3(need - left)
+    throw new Error(`${name} 在「${locName}」可扣量不足（可扣 ${have}，本次 ${need}，还差 ${left}）`)
+  }
+  return rows
 }
 
 export function scaleOf(order) {
@@ -92,11 +217,58 @@ export function referenceText(line, order) {
   return `${qty} ${line.unit || order.unit || ''}`
 }
 
+export function getStepQcRecords(order, stepNo) {
+  const bucket = order?.stepQcMap?.[String(stepNo)] || order?.stepQcMap?.[stepNo]
+  return Array.isArray(bucket?.records) ? bucket.records : []
+}
+
+export function ensureStepQcBucket(order, stepNo) {
+  if (!order.stepQcMap || typeof order.stepQcMap !== 'object') order.stepQcMap = {}
+  const key = String(stepNo)
+  if (!order.stepQcMap[key] || typeof order.stepQcMap[key] !== 'object') {
+    order.stepQcMap[key] = { records: [] }
+  }
+  if (!Array.isArray(order.stepQcMap[key].records)) order.stepQcMap[key].records = []
+  return order.stepQcMap[key]
+}
+
+export function latestRecordForScheme(order, stepNo, schemeId) {
+  const list = getStepQcRecords(order, stepNo).filter(
+    (row) => String(row.schemeId || '') === String(schemeId || ''),
+  )
+  return list.length ? list[list.length - 1] : null
+}
+
+export function pendingRecordForScheme(order, stepNo, schemeId) {
+  const list = getStepQcRecords(order, stepNo).filter(
+    (row) =>
+      String(row.schemeId || '') === String(schemeId || '') && row.qcStatus === '待质检',
+  )
+  return list.length ? list[list.length - 1] : null
+}
+
+export function isAssayResultPass(result) {
+  return result === '合格' || result === '让步'
+}
+
+/** 化验公式投料：取该检验项在本步最近一张已完成检单上的实测值 */
 export function latestSample(order, stepNo, pointCode) {
-  const rows = (order.samples || []).filter(
+  const records = getStepQcRecords(order, stepNo).filter((row) => row.qcStatus === '已完成')
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    const item = (records[i].itemValues || []).find((row) => row.code === pointCode)
+    if (item && item.value != null && item.value !== '') {
+      return {
+        value: item.value,
+        result: isAssayResultPass(records[i].qcResult) ? '放行' : '不合格',
+        over: Boolean(item.over),
+        at: records[i].inspectedAt || records[i].createdAt || '',
+      }
+    }
+  }
+  const legacy = (order.samples || []).filter(
     (row) => row.stepNo === Number(stepNo) && row.pointCode === pointCode,
   )
-  return rows.length ? rows[rows.length - 1] : null
+  return legacy.length ? legacy[legacy.length - 1] : null
 }
 
 export function calculatedQty(line, order, batch, step) {
@@ -116,13 +288,30 @@ export function calculatedQty(line, order, batch, step) {
   return null
 }
 
-export function sampleConclusion(point, raw) {
+export function judgeAssayItem(item, raw) {
   const value = Number(raw)
-  if (!Number.isFinite(value)) return { ok: false, message: '请填写实测值' }
-  const tooLow = point.min != null && point.min !== '' && value < Number(point.min)
-  const tooHigh = point.max != null && point.max !== '' && value > Number(point.max)
-  if (tooLow || tooHigh) return { ok: true, value, result: '待补加', over: true }
-  return { ok: true, value, result: '放行', over: false }
+  if (!Number.isFinite(value)) return { ok: false, message: `请填写${item.name}` }
+  const tooLow = item.min != null && item.min !== '' && value < Number(item.min)
+  const tooHigh = item.max != null && item.max !== '' && value > Number(item.max)
+  return {
+    ok: true,
+    value,
+    over: Boolean(tooLow || tooHigh),
+    code: item.code,
+    name: item.name,
+    unit: item.unit || '',
+    min: item.min ?? null,
+    max: item.max ?? null,
+  }
+}
+
+export function schemeStatusText(order, stepNo, scheme) {
+  const pending = pendingRecordForScheme(order, stepNo, scheme.id)
+  if (pending) return '待录入'
+  const last = latestRecordForScheme(order, stepNo, scheme.id)
+  if (!last) return '未发起'
+  if (last.qcStatus !== '已完成') return last.qcStatus || '进行中'
+  return last.qcResult || '已完成'
 }
 
 function assertRunning(order) {
@@ -131,8 +320,20 @@ function assertRunning(order) {
   if (order.status !== 'running') throw new Error('只有执行中的指令可以操作')
 }
 
-function assertStepOpen(order, step) {
+function sequenceEnabled(state) {
+  return Boolean(state?.sequentialSteps)
+}
+
+/** 开启批次阶段时序时，前面阶段都确认过，本步才出现、才能做。 */
+export function isStepSequenceOpen(order, step, sequential) {
+  if (!sequential || !order || !step) return true
+  const previous = (order.steps || []).filter((row) => Number(row.stepNo) < Number(step.stepNo))
+  return previous.every((row) => isStepConfirmed(order, row.stepNo))
+}
+
+function assertStepOpen(state, order, step) {
   if (isStepConfirmed(order, step.stepNo)) throw new Error('本步已确认')
+  if (!sequenceEnabled(state)) return
   const previous = (order.steps || []).filter((row) => row.stepNo < step.stepNo)
   const blocked = previous.find((row) => !isStepConfirmed(order, row.stepNo))
   if (blocked) throw new Error(`请先确认「${blocked.name}」`)
@@ -171,7 +372,7 @@ export function applySaveParams(state, { orderId, stepNo, values, operator, at }
   const order = findOrder(state, orderId)
   assertRunning(order)
   const step = findStep(order, stepNo)
-  assertStepOpen(order, step)
+  assertStepOpen(state, order, step)
   const targets = step.targets || []
   if (!targets.length) return order
   const round =
@@ -203,38 +404,163 @@ export function applySaveParams(state, { orderId, stepNo, values, operator, at }
   return order
 }
 
-export function applySaveSample(state, { orderId, stepNo, pointCode, value, operator, at }) {
+/** 按方案发起过程化验检单（对齐 Web：方案 → 发起） */
+export function applyInitiateAssay(state, { orderId, stepNo, schemeId, sampleLocation, operator, at }) {
   const order = findOrder(state, orderId)
   assertRunning(order)
   const step = findStep(order, stepNo)
-  assertStepOpen(order, step)
-  const point = (step.samplePoints || []).find((row) => row.code === pointCode)
-  if (!point) throw new Error('取样点不存在')
-  const judged = sampleConclusion(point, value)
-  if (!judged.ok) throw new Error(judged.message)
-  const prev = latestSample(order, step.stepNo, point.code)
-  if (step.releaseMode === 'hard' && prev?.result === '待补加') {
-    const supplemented = (order.feeds || []).some(
-      (feed) => feed.stepNo === step.stepNo && feed.supplement && String(feed.at) >= String(prev.at),
-    )
-    if (!supplemented) throw new Error('硬放行待补加后，请先过账补加再取样')
-  }
-  const round =
-    (order.samples || []).filter((row) => row.stepNo === step.stepNo && row.pointCode === point.code)
-      .length + 1
-  order.samples.push({
-    stepNo: step.stepNo,
-    pointCode: point.code,
-    pointName: point.name,
-    purpose: point.purpose,
-    value: judged.value,
-    unit: point.unit || '',
-    result: judged.result,
-    over: judged.over,
-    round,
+  assertStepOpen(state, order, step)
+  const scheme = (step.assaySchemes || []).find((row) => row.id === schemeId)
+  if (!scheme) throw new Error('化验方案不存在')
+  const pending = pendingRecordForScheme(order, step.stepNo, scheme.id)
+  if (pending) return { order, record: pending, reused: true }
+
+  const bucket = ensureStepQcBucket(order, step.stepNo)
+  const seq = bucket.records.length + 1
+  const record = {
+    id: `qc-${order.id}-${step.stepNo}-${scheme.id}-${Date.now()}`,
+    schemeId: scheme.id,
+    schemeName: scheme.name,
+    assayType: scheme.assayType || '中控取样',
+    hardGate: Boolean(scheme.hardGate),
+    qcNo: `ZJ${String(at || '').replace(/\D/g, '').slice(0, 12) || Date.now()}${seq}`,
+    qcStatus: '待质检',
+    qcResult: '',
+    sampleLocation: String(sampleLocation || '').trim(),
+    itemValues: [],
     operator: operator || '',
-    at,
+    createdAt: at,
+    inspectedAt: '',
+  }
+  bucket.records.push(record)
+  return { order, record, reused: false }
+}
+
+/** 录入过程化验检单实测并出结论 */
+export function applyCompleteAssay(
+  state,
+  { orderId, stepNo, recordId, values, sampleLocation, operator, at },
+) {
+  const order = findOrder(state, orderId)
+  assertRunning(order)
+  const step = findStep(order, stepNo)
+  assertStepOpen(state, order, step)
+  const bucket = ensureStepQcBucket(order, step.stepNo)
+  const record = bucket.records.find((row) => row.id === recordId)
+  if (!record) throw new Error('化验单不存在')
+  if (record.qcStatus === '已完成') throw new Error('该化验单已完成')
+  const scheme = (step.assaySchemes || []).find((row) => row.id === record.schemeId)
+  if (!scheme) throw new Error('化验方案不存在')
+
+  const itemValues = []
+  let anyOver = false
+  ;(scheme.items || []).forEach((item) => {
+    const judged = judgeAssayItem(item, values?.[item.code])
+    if (!judged.ok) throw new Error(judged.message)
+    if (judged.over) anyOver = true
+    itemValues.push(judged)
   })
+
+  record.itemValues = itemValues
+  record.sampleLocation = String(sampleLocation ?? record.sampleLocation ?? '').trim()
+  record.qcStatus = '已完成'
+  record.qcResult = anyOver ? '不合格' : '合格'
+  record.operator = operator || record.operator || ''
+  record.inspectedAt = at
+  return { order, record }
+}
+
+function nextFeedRound(order, stepNo, line, unplanned) {
+  return (
+    (order.feeds || [])
+      .filter((feed) => feed.stepNo === stepNo && (line ? feed.lineId === line.id : feed.unplanned))
+      .reduce((max, feed) => Math.max(max, Number(feed.round) || 0), 0) + 1
+  )
+}
+
+function resolveFeedLine(order, step, input, batch) {
+  const line = input.lineId
+    ? (order.feedLines || []).find((row) => row.id === input.lineId) || null
+    : null
+  if (!line && !input.unplanned) throw new Error('该物料不在本步投料行')
+  if (line && line.stepNo !== step.stepNo) throw new Error('该投料行不属于本步')
+  const itemId = line ? line.itemId : batch?.itemId
+  return { line, itemId }
+}
+
+function assertLineCalculable(line, order, batch, step, { allowEmptyContent = false } = {}) {
+  let reference = null
+  let calculated = null
+  if (!line || line.unplanned) return { reference, calculated }
+  reference = referenceQty(line, order)
+  calculated = calculatedQty(line, order, batch, step)
+  if (line.calcMode !== 'assay' && reference == null) throw new Error('请先确认下达数量')
+  if (line.calcMode === 'content' && calculated == null && !allowEmptyContent) {
+    throw new Error(`${batch.itemName || '该原料'}没有实测含量，不能过账`)
+  }
+  if (line.calcMode === 'assay' && calculated == null) {
+    const hardScheme = (step.assaySchemes || []).some((row) => row.hardGate)
+    if (hardScheme || step.releaseMode === 'hard') {
+      throw new Error('请先完成相关过程化验并录入实测，才能过账化验公式投料')
+    }
+  }
+  return { reference, calculated }
+}
+
+/** 本步追加计划外投料行（只挂料，不过账） */
+export function applyAddUnplannedFeedLine(state, { orderId, stepNo, itemId, itemName, unit, extraKind }) {
+  const order = findOrder(state, orderId)
+  assertRunning(order)
+  const step = findStep(order, stepNo)
+  const id = String(itemId || '').trim()
+  if (!id) throw new Error('请选择物料')
+  const exists = (order.feedLines || []).some(
+    (line) => Number(line.stepNo) === Number(step.stepNo) && line.itemId === id,
+  )
+  if (exists) throw new Error('本步已有该物料，请直接投料')
+  const name =
+    itemName ||
+    (state.batches || []).find((batch) => batch.itemId === id)?.itemName ||
+    id
+  const lineUnit =
+    unit || (state.batches || []).find((batch) => batch.itemId === id)?.unit || order.unit || ''
+  if (!Array.isArray(order.feedLines)) order.feedLines = []
+  const line = {
+    id: `line-extra-${order.id}-${step.stepNo}-${id}-${Date.now()}`,
+    stepNo: step.stepNo,
+    itemId: id,
+    itemName: name,
+    unit: lineUnit,
+    calcMode: 'qty',
+    baseQty: null,
+    unplanned: true,
+    extraKind: extraKind === 'other_step' ? 'other_step' : 'master',
+  }
+  order.feedLines.push(line)
+  return { order, line }
+}
+
+/** 删除本步计划外投料行。已过账的数量退回原批次。 */
+export function applyRemoveUnplannedFeedLine(state, { orderId, stepNo, lineId }) {
+  const order = findOrder(state, orderId)
+  assertRunning(order)
+  const step = findStep(order, stepNo)
+  const line = (order.feedLines || []).find((row) => row.id === lineId) || null
+  if (!line || Number(line.stepNo) !== Number(step.stepNo)) throw new Error('投料行不存在')
+  if (!line.unplanned) throw new Error('配方投料行不能删除')
+  const posted = (order.feeds || []).filter(
+    (feed) => feed.lineId === line.id && Number(feed.stepNo) === Number(step.stepNo),
+  )
+  posted.forEach((feed) => {
+    const batch = (state.batches || []).find((row) => row.id === feed.materialBatchId)
+    if (!batch) throw new Error(`${feed.batchNo || '原批次'}已不在库存，不能退回`)
+    batch.qty = round3(Number(batch.qty) + Number(feed.actualQty || 0))
+  })
+  if (posted.length) {
+    const postedIds = new Set(posted.map((feed) => feed.id))
+    order.feeds = (order.feeds || []).filter((feed) => !postedIds.has(feed.id))
+  }
+  order.feedLines = (order.feedLines || []).filter((row) => row.id !== line.id)
   return order
 }
 
@@ -242,41 +568,34 @@ export function applyPostFeed(state, input, today) {
   const order = findOrder(state, input.orderId)
   assertRunning(order)
   const step = findStep(order, input.stepNo)
-  assertStepOpen(order, step)
   const take = round3(input.actualQty)
   if (!(take > 0)) throw new Error('实加量须大于 0')
   const batch = (state.batches || []).find((row) => row.id === input.batchId)
-  const line = input.unplanned
-    ? null
-    : (order.feedLines || []).find((row) => row.id === input.lineId)
-  if (!input.unplanned && !line) throw new Error('该物料不在本步投料行')
-  if (line && line.stepNo !== step.stepNo) throw new Error('该投料行不属于本步')
-  const itemId = line ? line.itemId : batch?.itemId
-  const reason = feedBlockReason(batch, itemId, today)
+  const { line, itemId } = resolveFeedLine(order, step, input, batch)
+  const feedSource = normalizeFeedSource(
+    input.feedSource || (batch?.status === 'await_reuse' ? FEED_SOURCES.RECYCLE : FEED_SOURCES.FRESH),
+  )
+  const reason = feedBlockReason(batch, itemId, today, { source: feedSource })
   if (reason) throw new Error(reason)
   if (take > Number(batch.qty) + 1e-9) throw new Error('超过批次可用量')
 
-  let reference = null
-  let calculated = null
-  if (line) {
-    reference = referenceQty(line, order)
-    calculated = calculatedQty(line, order, batch, step)
-    if (line.calcMode !== 'assay' && reference == null) throw new Error('请先确认下达数量')
-    if (line.calcMode === 'content' && calculated == null) {
-      throw new Error(`${batch.itemName || '该原料'}没有实测含量，不能过账`)
-    }
-    if (line.calcMode === 'assay' && step.releaseMode === 'hard' && calculated == null) {
-      throw new Error('硬放行步骤需先有取样实测值，才能过账化验公式投料')
-    }
-  }
+  const allowEmptyContent = Boolean(input.allowEmptyContent)
+  const { reference, calculated } = assertLineCalculable(line, order, batch, step, {
+    allowEmptyContent,
+  })
 
   batch.qty = round3(Number(batch.qty) - take)
   const round =
-    (order.feeds || [])
-      .filter((feed) => feed.stepNo === step.stepNo && (line ? feed.lineId === line.id : feed.unplanned))
-      .reduce((max, feed) => Math.max(max, Number(feed.round) || 0), 0) + 1
+    input.round != null ? Number(input.round) : nextFeedRound(order, step.stepNo, line, input.unplanned)
+  const deductMode =
+    input.deductMode === FEED_DEDUCT_MODES.LOCATION_FIFO
+      ? FEED_DEDUCT_MODES.LOCATION_FIFO
+      : FEED_DEDUCT_MODES.BATCH_PICK
+  const locationId = String(input.locationId || batch.locationId || '').trim()
+  const contentPending = allowEmptyContent && !(Number(batch.content) > 0)
+  const isRecycle = feedSource === FEED_SOURCES.RECYCLE || batch.status === 'await_reuse'
   order.feeds.push({
-    id: `feed-${order.id}-${step.stepNo}-${Date.now()}-${round}`,
+    id: `feed-${order.id}-${step.stepNo}-${Date.now()}-${round}-${batch.id}`,
     stepNo: step.stepNo,
     lineId: line?.id || '',
     itemId: batch.itemId,
@@ -288,8 +607,13 @@ export function applyPostFeed(state, input, today) {
     calculatedQty: calculated,
     actualQty: take,
     contentUsed: batch.content ?? null,
-    unplanned: Boolean(input.unplanned),
-    supplement: Boolean(input.supplement),
+    contentPending,
+    locationId,
+    locationName: batch.locationName || input.locationName || '',
+    deductMode,
+    feedSource,
+    isRecycle,
+    unplanned: Boolean(input.unplanned || line?.unplanned),
     round,
     operator: input.operator || '',
     at: input.at,
@@ -297,14 +621,68 @@ export function applyPostFeed(state, input, today) {
   return order
 }
 
-export function stepConfirmErrors(order, step) {
+/** 按库位 FEFO 拆批过账：一次实加量可拆多批，同轮次记一笔投料动作 */
+export function applyPostFeedByLocation(state, input, today) {
+  const order = findOrder(state, input.orderId)
+  assertRunning(order)
+  const step = findStep(order, input.stepNo)
+  const take = round3(input.actualQty)
+  if (!(take > 0)) throw new Error('实加量须大于 0')
+  const locationId = String(input.locationId || '').trim()
+  if (!locationId) throw new Error('请选择来源库位（储罐/仓库）')
+
+  const draftLine = input.lineId
+    ? (order.feedLines || []).find((row) => row.id === input.lineId) || null
+    : null
+  if (!draftLine && !input.unplanned) throw new Error('该物料不在本步投料行')
+  if (draftLine && draftLine.stepNo !== step.stepNo) throw new Error('该投料行不属于本步')
+
+  const itemId = draftLine
+    ? draftLine.itemId
+    : String(input.itemId || '').trim()
+  if (!itemId) throw new Error('请指定投料物料')
+  input = { ...input, unplanned: Boolean(input.unplanned || draftLine?.unplanned) }
+
+  const feedSource = normalizeFeedSource(input.feedSource)
+  const locMeta = (state.locations || []).find((row) => row.id === locationId)
+  const allocs = planFeedFifoAllocations(state.batches, itemId, take, today, {
+    locationId,
+    locationName: locMeta?.name || '',
+    source: feedSource,
+  })
+  const round = nextFeedRound(order, step.stepNo, draftLine, input.unplanned)
+  // FEFO 盲投：允许含量后补，不因批次缺含量卡住
+  const allowEmptyContent = true
+  allocs.forEach((alloc) => {
+    applyPostFeed(
+      state,
+      {
+        ...input,
+        batchId: alloc.batchId,
+        actualQty: alloc.qty,
+        deductMode: FEED_DEDUCT_MODES.LOCATION_FIFO,
+        feedSource,
+        locationId,
+        locationName: alloc.locationName || locMeta?.name || '',
+        allowEmptyContent,
+        round,
+      },
+      today,
+    )
+  })
+  return order
+}
+
+export function stepConfirmErrors(order, step, options = {}) {
   const errors = []
   if (order.status !== 'running') errors.push('请先在 Web 下发后再执行')
   if (isStepConfirmed(order, step.stepNo)) errors.push('本步已确认')
-  const previous = (order.steps || []).filter((row) => row.stepNo < step.stepNo)
-  previous.forEach((row) => {
-    if (!isStepConfirmed(order, row.stepNo)) errors.push(`请先确认「${row.name}」`)
-  })
+  if (options.sequential && !isStepSequenceOpen(order, step, true)) {
+    const previous = (order.steps || []).filter((row) => Number(row.stepNo) < Number(step.stepNo))
+    previous.forEach((row) => {
+      if (!isStepConfirmed(order, row.stepNo)) errors.push(`请先确认「${row.name}」`)
+    })
+  }
 
   ;(step.targets || []).forEach((target) => {
     const rounds = (order.paramActuals || []).filter(
@@ -315,43 +693,137 @@ export function stepConfirmErrors(order, step) {
       return
     }
     const last = rounds[rounds.length - 1]
-    if (step.releaseMode === 'hard' && last.over) errors.push(`${target.name}超限，本步不能确认`)
+    if (last.over) {
+      if (last.min != null && last.min !== '' && Number(last.value) < Number(last.min)) {
+        errors.push(`${target.name}低于下限 ${last.min}`)
+      } else if (last.max != null && last.max !== '' && Number(last.value) > Number(last.max)) {
+        errors.push(`${target.name}高于上限 ${last.max}`)
+      } else {
+        errors.push(`${target.name}超限，本步不能确认`)
+      }
+    }
   })
 
-  ;(order.feedLines || [])
-    .filter((line) => line.stepNo === step.stepNo)
-    .forEach((line) => {
-      const posted = (order.feeds || []).some((feed) => feed.stepNo === step.stepNo && feed.lineId === line.id)
-      if (!posted) errors.push(`请先过账${line.itemName}`)
-    })
-
-  ;(step.samplePoints || [])
-    .filter((point) => point.required)
-    .forEach((point) => {
-      const last = latestSample(order, step.stepNo, point.code)
-      if (!last) {
-        errors.push(`请填写取样「${point.name}」`)
+  ;(step.assaySchemes || [])
+    .filter((scheme) => scheme.hardGate)
+    .forEach((scheme) => {
+      const last = latestRecordForScheme(order, step.stepNo, scheme.id)
+      if (!last || last.qcStatus !== '已完成') {
+        errors.push(`请先完成过程化验「${scheme.name}」`)
         return
       }
-      const needRelease =
-        step.releaseMode === 'hard' && (point.purpose === 'release' || point.purpose === 'both')
-      if (needRelease && last.result !== '放行') errors.push(`取样「${point.name}」未放行，本步不能确认`)
+      if (!isAssayResultPass(last.qcResult)) {
+        errors.push(`过程化验「${scheme.name}」未合格，不能确认本步`)
+      }
     })
+
+  if (batchStepConfirmRequiresFeed()) {
+    ;(order.feedLines || [])
+      .filter((line) => Number(line.stepNo) === Number(step.stepNo) && !line.unplanned)
+      .forEach((line) => {
+        const posted = (order.feeds || []).some(
+          (feed) =>
+            feed.itemId === line.itemId &&
+            Number(feed.stepNo) === Number(step.stepNo) &&
+            Number(feed.qty) > 0,
+        )
+        if (!posted) {
+          errors.push(`${line.itemName || '原料'}尚未投料，请先投料再确认`)
+        }
+      })
+  }
+
+  if (batchStepConfirmRequiresOutput()) {
+    ;(step.outputs || []).forEach((output) => {
+      const expected = outputExpectedQty(output, order)
+      if (!(expected > 0)) return
+      const posted = (order.outputsPosted || []).some(
+        (row) =>
+          row.outputId === output.id &&
+          Number(row.stepNo) === Number(step.stepNo) &&
+          Number(row.qty) > 0,
+      )
+      if (!posted) {
+        errors.push(`${output.itemName || '产出'}尚未过账，请先产出再确认`)
+      }
+    })
+  }
 
   return errors
 }
 
-export function applyConfirmStep(state, { orderId, stepNo, operator, at }) {
+/** 列表/执行用：不含「确认页才录的过程参数」 */
+export function stepWorkBlockers(order, step) {
+  return stepConfirmErrors(order, step).filter((msg) => !String(msg).startsWith('请记录'))
+}
+
+/**
+ * 列表弱提示：只读上一阶段是否已确认（不展示本步卡点）。
+ */
+/**
+ * 列表弱提示。首道无上一阶段时返回空（不展示）。
+ * @returns {{ text: string, kind: 'ok'|'wait'|'' }}
+ */
+export function prevStepWeakHint(order, step) {
+  if (!order || !step) return { text: '', kind: '' }
+  if (order.status === 'pending_release') return { text: '', kind: '' }
+  if (order.status === 'done') return { text: '', kind: '' }
+  const prev = (order.steps || []).find((row) => row.stepNo === Number(step.stepNo) - 1)
+  if (!prev) return { text: '', kind: '' }
+  if (isStepConfirmed(order, prev.stepNo)) {
+    const conf = (order.confirmedSteps || []).find((row) => row.stepNo === prev.stepNo)
+    const text = conf?.at
+      ? `上一阶段「${prev.name}」已确认 · ${String(conf.at).slice(0, 16)}`
+      : `上一阶段「${prev.name}」已确认`
+    return { text, kind: 'ok' }
+  }
+  return { text: `上一阶段「${prev.name}」未确认`, kind: 'wait' }
+}
+
+/** @deprecated 列表改用 prevStepWeakHint；保留供详情卡点排序兼容 */
+export function listCardHint(order, step, { canOperate = true } = {}) {
+  if (!order) return { kind: 'idle', text: '—' }
+  if (order.status === 'pending_release') return { kind: 'pending', text: '待 Web 下发' }
+  if (order.status === 'done') return { kind: 'done', text: '已完成' }
+  if (!step) return { kind: 'idle', text: '—' }
+  if (!canOperate) return { kind: 'wait', text: '非本岗阶段，等待对应岗位' }
+  const blockers = stepWorkBlockers(order, step)
+  if (blockers.length) return { kind: 'blocked', text: blockers[0] }
+  if ((step.targets || []).length) return { kind: 'ready', text: '本岗可执行 · 可去确认本步' }
+  return { kind: 'ready', text: '本岗可执行' }
+}
+
+export function applyConfirmStep(state, { orderId, stepNo, operator, at, equipmentId, outputQty, remark }) {
   const order = findOrder(state, orderId)
   assertRunning(order)
   const step = findStep(order, stepNo)
-  const errors = stepConfirmErrors(order, step)
+  const errors = stepConfirmErrors(order, step, { sequential: sequenceEnabled(state) })
   if (errors.length) throw new Error(errors[0])
+  const operatorName = String(operator || '').trim()
+  const operatedAt = String(at || '').trim()
+  if (!operatorName) throw new Error('请填写操作人')
+  if (!operatedAt) throw new Error('请填写操作时间')
+  const device = assertExecutionEquipment(step, equipmentId)
+  let postedOutput = null
+  if (outputQty !== '' && outputQty != null) {
+    const qty = Number(outputQty)
+    if (!Number.isFinite(qty) || qty < 0) throw new Error('出料量须为不小于 0 的数字')
+    postedOutput = round3(qty)
+  }
+  step.equipmentId = device.id
+  step.equipmentName = device.name
+  if (!Array.isArray(step.equipmentIds) || !step.equipmentIds.length) {
+    step.equipmentIds = [device.id]
+  }
   order.confirmedSteps.push({
     stepNo: step.stepNo,
     name: step.name,
-    operator: operator || '',
-    at,
+    operator: operatorName,
+    at: operatedAt,
+    equipmentId: device.id,
+    equipmentName: device.name,
+    outputQty: postedOutput,
+    remark: String(remark || '').trim(),
   })
   return order
 }
@@ -363,53 +835,275 @@ export function outputExpectedQty(row, order) {
   return round3(Number(row.baseQty) * scale)
 }
 
+/** 与 Web 产出登记去向一致（硬门禁卡使用不卡登记选型） */
+export const OUTPUT_DISPOSITION_OPTIONS = [
+  { value: 'reuse', label: '回用' },
+  { value: 'hold_feed', label: '下游待投' },
+  { value: 'hold_decide', label: '留位待判' },
+  { value: 'staging', label: '待合并入库' },
+  { value: 'warehouse', label: '入库--仓库' },
+  { value: 'tank', label: '入库--储罐' },
+  { value: 'reextract', label: '再提' },
+  { value: 'scrap', label: '废弃' },
+]
+
+const OUTPUT_DISPOSITION_LEGACY_LABEL = {
+  pending_decide: '留位待判',
+}
+
+export const OUTPUT_DISPOSITION_LABEL = {
+  ...OUTPUT_DISPOSITION_LEGACY_LABEL,
+  ...Object.fromEntries(OUTPUT_DISPOSITION_OPTIONS.map((item) => [item.value, item.label])),
+}
+
+export function isStockOutputDisposition(value) {
+  const text = String(value || '').trim()
+  return text === 'warehouse' || text === 'tank' || text === 'inbound'
+}
+
+export function isPendingDecideDisposition(value) {
+  const text = normalizeOutputDisposition(value)
+  return text === 'hold_decide' || text === 'pending_decide'
+}
+
+export function createsOutputBatchDisposition(value) {
+  const text = String(value || '').trim()
+  return (
+    isStockOutputDisposition(text) ||
+    text === 'staging' ||
+    text === 'hold_feed' ||
+    text === 'hold_decide' ||
+    text === 'reuse' ||
+    text === 'reextract' ||
+    text === 'pending_decide' ||
+    text === 'scrap'
+  )
+}
+
+/** warehouse → silo，tank → tank；其余去向不限仓/罐 */
+export function locationKindForDisposition(value) {
+  const text = String(value || '').trim()
+  if (text === 'tank') return 'tank'
+  if (text === 'warehouse' || text === 'inbound') return 'silo'
+  return ''
+}
+
+export function batchStatusForDisposition(value) {
+  const text = String(value || '').trim()
+  if (text === 'hold_feed') return 'await_hold_feed'
+  if (text === 'reuse') return 'await_reuse'
+  if (text === 'reextract') return 'await_reextract'
+  if (text === 'hold_decide' || text === 'pending_decide') return 'await_decide'
+  if (text === 'staging') return 'await_staging'
+  if (text === 'scrap') return 'rejected'
+  if (text === 'warehouse' || text === 'tank' || text === 'inbound') return 'await_inbound'
+  return 'pending'
+}
+
+export function normalizeOutputDisposition(value) {
+  const text = String(value || '').trim()
+  if (text === 'inbound') return 'warehouse'
+  if (OUTPUT_DISPOSITION_LABEL[text]) return text
+  return ''
+}
+
+export function dispositionRequiresOutputAssayPass(value) {
+  const text = normalizeOutputDisposition(value)
+  if (!text || text === 'scrap' || isPendingDecideDisposition(text)) return false
+  return (
+    text === 'hold_feed' ||
+    text === 'reuse' ||
+    text === 'reextract' ||
+    text === 'staging' ||
+    isStockOutputDisposition(text)
+  )
+}
+
+/** @param {object} output */
+export function outputDispositionOptions(output) {
+  const role = output?.role
+  let options =
+    role === 'main'
+      ? OUTPUT_DISPOSITION_OPTIONS.filter(
+          (item) =>
+            isStockOutputDisposition(item.value) ||
+            item.value === 'staging' ||
+            item.value === 'hold_feed' ||
+            item.value === 'hold_decide' ||
+            item.value === 'scrap',
+        )
+      : OUTPUT_DISPOSITION_OPTIONS.slice()
+  const stagingByRole = role === 'co' || role === 'by'
+  if (!output?.allowWorkshopStaging && !stagingByRole) {
+    options = options.filter((item) => item.value !== 'staging')
+  }
+  return options
+}
+
+export function defaultOutputDisposition(role, itemName, output) {
+  if (role === 'recycle') return 'reuse'
+  if (role === 'waste') return 'scrap'
+  if (output?.downstreamSpawnEnabled || (output?.downstreamFormulaIds || []).length) {
+    return 'hold_feed'
+  }
+  if (role === 'co' || role === 'by') return 'reuse'
+  const name = String(itemName || '')
+  if (role === 'main') {
+    if (name.includes('卤') || name.includes('液') || name.includes('水') || name.includes('漆')) {
+      return 'tank'
+    }
+    return 'warehouse'
+  }
+  return 'reuse'
+}
+
+export function defaultOutputLocation(places, { disposition, role, itemName } = {}) {
+  const tanks = places || []
+  const name = String(itemName || '')
+  const byName = (keyword) => tanks.find((tank) => String(tank.name || '').includes(keyword))?.id || ''
+  if (disposition === 'hold_feed') {
+    return byName('卤') || byName('渣') || tanks[0]?.id || ''
+  }
+  if (disposition === 'tank' || disposition === 'reuse') {
+    if (name.includes('卤')) return byName('卤')
+    if (name.includes('回收') || disposition === 'reuse') {
+      return byName('回用') || byName('回收') || tanks[0]?.id || ''
+    }
+    if (name.includes('液') || name.includes('水')) return byName('中转') || tanks[0]?.id || ''
+    return tanks[0]?.id || ''
+  }
+  if (disposition === 'reextract' || isPendingDecideDisposition(disposition)) {
+    if (name.includes('渣')) return byName('渣') || tanks[0]?.id || ''
+    if (name.includes('卤')) return byName('卤') || tanks[0]?.id || ''
+    if (disposition === 'reuse' || isPendingDecideDisposition(disposition)) {
+      return byName('回收') || byName('暂存') || tanks[0]?.id || ''
+    }
+    return byName('渣') || tanks[0]?.id || ''
+  }
+  if (disposition === 'scrap') return byName('废') || tanks[0]?.id || ''
+  if (role === 'main') return byName('成品') || tanks[0]?.id || ''
+  return tanks[0]?.id || ''
+}
+
+export function outputLocationFieldLabel() {
+  return '位置'
+}
+
+function locationPlaceholder(disposition) {
+  if (disposition === 'hold_feed') return '下游待投位置'
+  if (disposition === 'hold_decide' || disposition === 'pending_decide') return '留位待判位置'
+  if (disposition === 'tank') return '储罐'
+  if (disposition === 'warehouse') return '仓库'
+  if (disposition === 'staging') return '仓/罐'
+  if (disposition === 'reuse') return '回流位置'
+  if (disposition === 'reextract') return '待再提位置'
+  if (disposition === 'scrap') return '废弃位置'
+  return '位置'
+}
+
 export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) {
   const order = findOrder(state, orderId)
   assertRunning(order)
   const step = findStep(order, stepNo)
-  if (!isStepConfirmed(order, step.stepNo)) throw new Error('本步确认后才能申请产出过账')
   const outputs = step.outputs || []
   if (!outputs.length) throw new Error('本步没有产出')
-  outputs.forEach((output) => {
-    if ((order.outputsPosted || []).some((row) => row.outputId === output.id)) {
-      throw new Error(`${output.itemName}已过账`)
-    }
+  const incomingRows = (rows || []).filter((row) => row?.outputId)
+  if (!incomingRows.length) throw new Error('请选择要登记的产出')
+  const targets = outputs.filter((output) => incomingRows.some((row) => row.outputId === output.id))
+  if (!targets.length) throw new Error('请选择要登记的产出')
+  targets.forEach((output) => {
     const incoming = (rows || []).find((row) => row.outputId === output.id)
     const qty = round3(incoming?.qty)
     if (!(qty > 0)) throw new Error(`请填写${output.itemName}实际产出`)
+    const disposition =
+      normalizeOutputDisposition(incoming?.disposition) ||
+      defaultOutputDisposition(output.role, output.itemName)
+    if (!disposition) throw new Error(`${output.itemName}请选择处理方式`)
+    const startAssay =
+      Boolean(incoming?.startAssay) ||
+      Boolean(output.assayLocked) ||
+      (Array.isArray(output.assayScopes) && output.assayScopes.includes('成品检'))
+    const assayHardGate = startAssay
+      ? incoming?.assayHardGate !== false && output.assayHardGate !== false
+      : false
+    const allowed = outputDispositionOptions(output).some((item) => item.value === disposition)
+    if (!allowed) throw new Error(`${output.itemName}不能选择该处理方式`)
+    // 硬门禁不挡登记选型；回流投/下游投等使用时再卡
+    const locationId = String(incoming?.locationId || '').trim()
+    const loc = locationId
+      ? (state.locations || []).find((row) => row.id === locationId) || null
+      : null
+    if (createsOutputBatchDisposition(disposition)) {
+      if (!locationId || !loc) {
+        throw new Error(`${output.itemName}请选择${locationPlaceholder(disposition)}`)
+      }
+      const needKind = locationKindForDisposition(disposition)
+      const actualKind = loc.kind === 'tank' ? 'tank' : 'silo'
+      if (needKind && actualKind !== needKind) {
+        throw new Error(
+          disposition === 'tank'
+            ? `${output.itemName}入储罐请选择储罐`
+            : `${output.itemName}入仓库请选择仓库`,
+        )
+      }
+    }
     const expected = outputExpectedQty(output, order)
-    const sample = (step.samplePoints || []).find((point) => point.required && point.purpose !== 'dose')
-    const lastSample = sample ? latestSample(order, step.stepNo, sample.code) : null
-    const batchNo = `${order.batchNo}-${output.role === 'main' ? 'FG' : 'BY'}`
+    const contentRaw = incoming?.content
+    const hasContent =
+      contentRaw != null &&
+      contentRaw !== '' &&
+      Number.isFinite(Number(contentRaw)) &&
+      Number(contentRaw) > 0
+    const contentUsed = hasContent ? Number(contentRaw) : null
+    const roleCode = { main: 'FG', co: 'CO', by: 'BY', recycle: 'RC', waste: 'WS' }[output.role] || 'BY'
+    const seq = (order.outputsPosted || []).filter((row) => row.outputId === output.id).length + 1
+    const batchNo = seq > 1 ? `${order.batchNo}-${roleCode}-${seq}` : `${order.batchNo}-${roleCode}`
     const materialBatch = {
-      id: `out-${output.id}-${order.id}`,
+      id: `out-${output.id}-${order.id}-${seq}`,
       batchNo,
       itemId: output.itemId,
       itemName: output.itemName,
       unit: output.unit,
-      status: 'released',
+      status: batchStatusForDisposition(disposition),
       qty,
       expiryControl: false,
       expiryDate: '',
-      content: lastSample ? lastSample.value : null,
+      content: contentUsed,
+      locationId: loc?.id || '',
+      locationName: loc?.name || '',
+      disposition,
       inboundAt: at,
       sourceType: 'output',
       sourceId: order.id,
     }
     state.batches.push(materialBatch)
-    order.outputsPosted.push({
+    const posted = {
       outputId: output.id,
       stepNo: step.stepNo,
       role: output.role,
+      itemId: output.itemId,
       itemName: output.itemName,
       unit: output.unit,
       qty,
       expectedQty: expected,
       destination: output.destination,
+      disposition,
+      locationId: loc?.id || '',
+      locationName: loc?.name || '',
+      batchId: materialBatch.id,
+      contentUsed,
+      contentPending: !hasContent,
+      startAssay,
+      assayHardGate,
       batchNo,
       operator: operator || '',
       at,
-    })
+      ...normalizeDownstreamSpawn(output),
+      branchOrderId: '',
+      branchBatchNo: '',
+      downstreamAllocations: [],
+    }
+    order.outputsPosted.push(posted)
   })
   return order
 }
@@ -459,6 +1153,133 @@ export function batchStatusLabel(status) {
       concession: '让步接收',
       rejected: '不合格',
       expired: '过期',
+      await_reuse: '待回用',
+      await_staging: '待合并入库',
+      await_reextract: '待再提',
+      await_decide: '留位待判',
+      await_hold_feed: '下游待投',
+      await_inbound: '待入库',
     }[status] || status
   )
+}
+
+export function feedSourceLabel(source) {
+  return normalizeFeedSource(source) === FEED_SOURCES.RECYCLE ? '回流料' : '线边新料'
+}
+
+/**
+ * 本步计划外可选物料：
+ * 1) 本指令其他步骤的配方投料行
+ * 2) 库存可投、且不在本步计划内的物料
+ */
+export function listUnplannedItemOptions(order, batches, stepNo, today, options = {}) {
+  const source = normalizeFeedSource(options.source)
+  /** 本步已挂行（计划内 + 已加计划外）不再出现 */
+  const plannedIds = new Set(
+    (order?.feedLines || [])
+      .filter((line) => Number(line.stepNo) === Number(stepNo))
+      .map((line) => line.itemId),
+  )
+  const stepNameOf = (no) =>
+    order?.steps?.find((step) => Number(step.stepNo) === Number(no))?.name || `步骤${no}`
+
+  const otherStep = []
+  const seen = new Set()
+  ;(order?.feedLines || []).forEach((line) => {
+    if (plannedIds.has(line.itemId) || seen.has(line.itemId)) return
+    seen.add(line.itemId)
+    const available = listFeedableBatches(batches, line.itemId, today, { source }).reduce(
+      (sum, batch) => sum + Number(batch.qty || 0),
+      0,
+    )
+    otherStep.push({
+      itemId: line.itemId,
+      itemName: line.itemName,
+      unit: line.unit || '',
+      fromStepNo: line.stepNo,
+      fromStepLabel: `${line.stepNo}. ${stepNameOf(line.stepNo)}`,
+      availableQty: round3(available),
+      group: 'other_step',
+      groupLabel: '其他阶段物料',
+    })
+  })
+
+  const stock = []
+  const qtyByLoc = new Map()
+  listFeedableBatches(batches, '', today, { source }).forEach((batch) => {
+    if (plannedIds.has(batch.itemId) || seen.has(batch.itemId)) return
+    const locationId = String(batch.locationId || '').trim()
+    const key = `${batch.itemId}@@${locationId}`
+    const prev = qtyByLoc.get(key) || {
+      rowKey: key,
+      itemId: batch.itemId,
+      itemName: batch.itemName,
+      unit: batch.unit || '',
+      locationId,
+      locationName: batch.locationName || '',
+      availableQty: 0,
+    }
+    prev.availableQty = round3(prev.availableQty + Number(batch.qty || 0))
+    qtyByLoc.set(key, prev)
+  })
+  qtyByLoc.forEach((row) => {
+    stock.push({
+      ...row,
+      fromStepNo: null,
+      group: 'stock',
+      groupLabel: '库存物料',
+    })
+  })
+
+  return [...otherStep, ...stock]
+}
+
+export function feedDeductModeLabel(mode) {
+  return mode === FEED_DEDUCT_MODES.LOCATION_FIFO ? '库位近效先出' : '自主选批'
+}
+
+/** 投料过账流水（整单或按步/行过滤），按时间升序 */
+export function listFeedPostings(order, { stepNo, lineId, unplannedOnly } = {}) {
+  const rows = (order?.feeds || []).filter((feed) => {
+    if (stepNo != null && Number(feed.stepNo) !== Number(stepNo)) return false
+    if (lineId != null && lineId !== '' && feed.lineId !== lineId) return false
+    if (unplannedOnly && !feed.unplanned) return false
+    return true
+  })
+  return rows
+    .slice()
+    .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')))
+    .map((feed, index) => {
+      const isRecycle = feed.isRecycle || feed.feedSource === 'recycle'
+      const source = feedSourceLabel(isRecycle ? FEED_SOURCES.RECYCLE : feed.feedSource)
+      const deduct = feedDeductModeLabel(feed.deductMode)
+      const qty = `${feed.actualQty ?? '—'} ${feed.unit || ''}`.trim()
+      const content =
+        feed.contentUsed == null || feed.contentUsed === ''
+          ? feed.contentPending
+            ? '待补'
+            : '—'
+          : `${feed.contentUsed}%`
+      return {
+        ...feed,
+        seq: index + 1,
+        sourceLabel: source,
+        deductLabel: deduct,
+        qtyText: qty,
+        contentText: content,
+        locationText: feed.locationName || feed.locationId || '—',
+        unplannedLabel: feed.unplanned ? '计划外' : '',
+        summary: [
+          feed.at || '—',
+          feed.batchNo || '—',
+          qty,
+          source,
+          deduct,
+          feed.locationName ? feed.locationName : '',
+          feed.operator || '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      }
+    })
 }

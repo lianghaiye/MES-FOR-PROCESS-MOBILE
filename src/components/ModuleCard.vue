@@ -1,6 +1,6 @@
 <template>
   <view class="module-card" @tap="$emit('tap')">
-    <view v-if="mod.icon" class="icon-wrap" :style="{ background: mod.color + '18' }">
+    <view class="icon-wrap" :style="{ background: mod.color + '18' }">
       <text class="icon">{{ mod.icon }}</text>
     </view>
     <text class="title">{{ mod.title }}</text>
@@ -52,7 +52,8 @@ defineEmits(['tap'])
   display: block;
   margin-top: 8rpx;
   font-size: 24rpx;
-  color: $text-secondary;
+  color: rgba(0, 0, 0, 0.45);
+  line-height: 1.4;
 }
 
 .badge {

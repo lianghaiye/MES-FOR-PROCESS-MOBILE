@@ -37,15 +37,45 @@
       }
     },
     {
+      "path": "pages/batch-order/param",
+      "style": {
+        "navigationBarTitleText": "实绩录入"
+      }
+    },
+    {
+      "path": "pages/batch-order/confirm",
+      "style": {
+        "navigationBarTitleText": "确认本步"
+      }
+    },
+    {
+      "path": "pages/batch-order/assay",
+      "style": {
+        "navigationBarTitleText": "过程化验"
+      }
+    },
+    {
       "path": "pages/batch-order/feed",
       "style": {
         "navigationBarTitleText": "投料"
       }
     },
     {
+      "path": "pages/batch-order/unplanned-pick",
+      "style": {
+        "navigationBarTitleText": "计划外选料"
+      }
+    },
+    {
       "path": "pages/batch-order/output",
       "style": {
-        "navigationBarTitleText": "产出过账"
+        "navigationBarTitleText": "产出登记"
+      }
+    },
+    {
+      "path": "pages/batch-order/spawn",
+      "style": {
+        "navigationBarTitleText": "开下游"
       }
     },
     {
@@ -62,9 +92,114 @@
       }
     },
     {
+      "path": "pages/qc-task/index",
+      "style": {
+        "navigationBarTitleText": "化验任务"
+      }
+    },
+    {
+      "path": "pages/qc-task/list",
+      "style": {
+        "navigationBarTitleText": "化验列表",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/qc-task/detail",
+      "style": {
+        "navigationBarTitleText": "化验详情"
+      }
+    },
+    {
+      "path": "pages/qc-task/inspect",
+      "style": {
+        "navigationBarTitleText": "录入化验"
+      }
+    },
+    {
+      "path": "pages/approval/index",
+      "style": {
+        "navigationBarTitleText": "审批管理"
+      }
+    },
+    {
+      "path": "pages/approval/list",
+      "style": {
+        "navigationBarTitleText": "审批列表",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/approval/sales-detail",
+      "style": {
+        "navigationBarTitleText": "审批详情"
+      }
+    },
+    {
+      "path": "pages/material-req/index",
+      "style": {
+        "navigationBarTitleText": "领料管理",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/material-req/batch-order-select",
+      "style": {
+        "navigationBarTitleText": "选择批次指令"
+      }
+    },
+    {
+      "path": "pages/material-req/create-by-batch",
+      "style": {
+        "navigationBarTitleText": "批次领料"
+      }
+    },
+    {
+      "path": "pages/material-req/create-quick",
+      "style": {
+        "navigationBarTitleText": "快速领料"
+      }
+    },
+    {
+      "path": "pages/material-req/detail",
+      "style": {
+        "navigationBarTitleText": "领料详情"
+      }
+    },
+    {
       "path": "pages/mine/index",
       "style": {
         "navigationBarTitleText": "我的"
+      }
+    },
+    {
+      "path": "pages/equipment-task/index",
+      "style": {
+        "navigationBarTitleText": "设备任务"
+      }
+    },
+    {
+      "path": "pages/equipment-task/list",
+      "style": {
+        "navigationBarTitleText": "任务列表"
+      }
+    },
+    {
+      "path": "pages/equipment-task/detail",
+      "style": {
+        "navigationBarTitleText": "任务详情"
+      }
+    },
+    {
+      "path": "pages/equipment-task/execute",
+      "style": {
+        "navigationBarTitleText": "执行任务"
+      }
+    },
+    {
+      "path": "pages/equipment-task/patrol-route",
+      "style": {
+        "navigationBarTitleText": "巡检路线"
       }
     }
   ],

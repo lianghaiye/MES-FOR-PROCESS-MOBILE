@@ -9,29 +9,46 @@
     </view>
     <view class="line-meta">
       <text>规格：{{ line.specModel || '—' }}</text>
-      <text>材质：{{ line.material || '—' }}</text>
-      <text>图号：{{ line.drawingNo || '—' }}</text>
-      <text v-if="blankSizeText">下料尺寸：{{ blankSizeText }}</text>
+    </view>
+
+    <view v-if="showWarehouse" class="warehouse-row">
+      <text class="warehouse-label">位置类型</text>
+      <view class="kind-chips">
+        <view
+          class="kind-chip"
+          :class="{ active: currentKind === 'warehouse' }"
+          @tap="onKindChange('warehouse')"
+        >
+          仓库
+        </view>
+        <view
+          class="kind-chip"
+          :class="{ active: currentKind === 'tank' }"
+          @tap="onKindChange('tank')"
+        >
+          储罐
+        </view>
+      </view>
     </view>
 
     <view v-if="showWarehouse" class="warehouse-row">
       <view class="warehouse-left">
-        <text class="warehouse-label">领料仓库</text>
-        <text class="warehouse-hint">出库来源</text>
+        <text class="warehouse-label">出库位置</text>
+        <text class="warehouse-hint">{{ currentKind === 'tank' ? '从储罐领出' : '从仓库领出' }}</text>
       </view>
       <WarehouseSelectField
-        :model-value="line.shipWarehouse"
-        :options="pickWarehouseOptions"
-        title="选择领料仓库"
-        placeholder="请选择仓库"
-        @update:model-value="onWarehouseChange"
+        :model-value="line.shipLocationId"
+        :options="locationOptions"
+        :title="currentKind === 'tank' ? '选择储罐' : '选择仓库'"
+        :placeholder="currentKind === 'tank' ? '请选择储罐' : '请选择仓库'"
+        @update:model-value="onLocationChange"
       />
     </view>
 
-    <view v-if="showWarehouse" class="stock-row">
+    <view v-if="showWarehouse && line.shipWarehouse" class="stock-row">
       <text class="stock-label">当前库存</text>
       <text class="stock-val" :class="{ low: Number(line.warehouseStockQty) < Number(line.shipQty) }">
-        {{ formatStock(line.warehouseStockQty) }} {{ line.unit || '件' }}
+        {{ formatStock(line.warehouseStockQty) }} {{ line.unit || 'kg' }}
       </text>
     </view>
 
@@ -50,7 +67,7 @@
           @blur="normalizeQty"
         />
         <view class="step-btn primary" @tap="changeQty(1)">+</view>
-        <text class="unit">{{ line.unit || '件' }}</text>
+        <text class="unit">{{ line.unit || 'kg' }}</text>
       </view>
     </view>
   </view>
@@ -59,8 +76,8 @@
 <script setup>
 import { computed } from 'vue'
 import WarehouseSelectField from '@/components/common/WarehouseSelectField.vue'
-import { pickWarehouseOptions, enrichLineWithStock } from '@/utils/inventoryStockBridge'
-import { resolveLineBlankSizeText } from '@/utils/blankSizeDisplay'
+import { enrichLineWithStock } from '@/utils/inventoryStockBridge'
+import { shipPlaces } from '@/utils/shipPlace'
 
 const props = defineProps({
   line: { type: Object, required: true },
@@ -70,7 +87,17 @@ const props = defineProps({
 
 const emit = defineEmits(['update:line', 'remove'])
 
-const blankSizeText = computed(() => resolveLineBlankSizeText(props.line))
+const currentKind = computed(() => {
+  if (props.line.placeKind === 'tank' || props.line.placeKind === 'warehouse') return props.line.placeKind
+  const hit = shipPlaces().find(
+    (place) => place.id === props.line.shipLocationId || place.name === props.line.shipWarehouse,
+  )
+  return hit?.kind || 'warehouse'
+})
+
+const locationOptions = computed(() =>
+  shipPlaces(currentKind.value).map((place) => ({ label: place.name, value: place.id })),
+)
 
 function formatStock(val) {
   if (val == null || val === '') return '—'
@@ -79,14 +106,35 @@ function formatStock(val) {
 
 function patchLine(partial) {
   const next = { ...props.line, ...partial }
-  if (props.showWarehouse) {
+  if (props.showWarehouse && next.shipWarehouse) {
     return enrichLineWithStock(next, next.shipWarehouse)
   }
-  return next
+  return { ...next, warehouseStockQty: null }
 }
 
-function onWarehouseChange(warehouse) {
-  emit('update:line', patchLine({ shipWarehouse: warehouse }))
+function onKindChange(kind) {
+  if (kind === currentKind.value) return
+  emit(
+    'update:line',
+    patchLine({
+      placeKind: kind,
+      shipLocationId: '',
+      shipWarehouse: '',
+    }),
+  )
+}
+
+function onLocationChange(locationId) {
+  const place = shipPlaces(currentKind.value).find((row) => row.id === locationId)
+  if (!place) return
+  emit(
+    'update:line',
+    patchLine({
+      placeKind: place.kind,
+      shipLocationId: place.id,
+      shipWarehouse: place.name,
+    }),
+  )
 }
 
 function changeQty(delta) {
@@ -162,6 +210,26 @@ $primary: #1677ff;
 .warehouse-label,
 .stock-label {
   color: #595959;
+}
+
+.kind-chips {
+  display: flex;
+  gap: 12rpx;
+}
+
+.kind-chip {
+  min-width: 96rpx;
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  background: #f2f3f5;
+  color: #4e5969;
+  font-size: 24rpx;
+  text-align: center;
+}
+
+.kind-chip.active {
+  background: #307068;
+  color: #fff;
 }
 
 .warehouse-left {

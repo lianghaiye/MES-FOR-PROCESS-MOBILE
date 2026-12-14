@@ -1,4 +1,5 @@
 /** 按登录人岗位 + 工作中心过滤批次指令与可操作工艺阶段 */
+import { isStepSequenceOpen } from './batchExecution.js'
 
 function cleanList(list) {
   if (!Array.isArray(list)) return []
@@ -52,23 +53,50 @@ export function orderHasOperableStep(order, user) {
   return steps.some((step) => canOperateStep(step, user))
 }
 
-/** 列表可见：工作中心匹配，且有本岗阶段 */
-export function orderVisibleToUser(order, user) {
+/**
+ * 执行列表里仍要出现的阶段：本岗、未确认。
+ * 时序开启时，前面阶段没确认完的不出现。
+ */
+export function actionableStepsForUser(order, user, isStepConfirmed, { sequential = false } = {}) {
+  const steps = order?.steps || []
+  return steps.filter((step) => {
+    if (typeof isStepConfirmed === 'function' && isStepConfirmed(order, step.stepNo)) return false
+    if (!canOperateStep(step, user)) return false
+    return isStepSequenceOpen(order, step, sequential)
+  })
+}
+
+/**
+ * 列表可见。
+ * 时序开启且本岗阶段还没轮到：整单不出现。
+ * 本岗阶段都已确认：执行中不再排队，全部里仍可查看。
+ * 已完成：工作中心和岗位匹配过的指令可在完成里查看。
+ */
+export function orderVisibleToUser(order, user, options = {}) {
   if (!order) return false
+  const sequential = Boolean(options.sequential)
+  const isStepConfirmed = options.isStepConfirmed
+  if (order.status === 'running') {
+    if (!canSeeAllOrders(user) && !orderWorkCenterMatched(order, user)) return false
+    const openMine = actionableStepsForUser(order, user, isStepConfirmed, { sequential })
+    if (openMine.length) return true
+    const pendingMine = (order.steps || []).some((step) => {
+      if (typeof isStepConfirmed === 'function' && isStepConfirmed(order, step.stepNo)) return false
+      return canOperateStep(step, user)
+    })
+    if (sequential && pendingMine) return false
+    if (canSeeAllOrders(user)) return true
+    return orderHasOperableStep(order, user)
+  }
   if (canSeeAllOrders(user)) return true
   return orderWorkCenterMatched(order, user) && orderHasOperableStep(order, user)
 }
 
-export function filterOrdersForUser(orders, user) {
-  return (orders || []).filter((order) => orderVisibleToUser(order, user))
+export function filterOrdersForUser(orders, user, options = {}) {
+  return (orders || []).filter((order) => orderVisibleToUser(order, user, options))
 }
 
-/** 第一个未确认且本岗可操作的阶段；没有则 null */
-export function firstOperableOpenStep(order, user, isStepConfirmed) {
-  const steps = order?.steps || []
-  for (const step of steps) {
-    if (typeof isStepConfirmed === 'function' && isStepConfirmed(order, step.stepNo)) continue
-    if (canOperateStep(step, user)) return step
-  }
-  return null
+/** 第一个未确认、已轮到、且本岗可操作的阶段；没有则 null */
+export function firstOperableOpenStep(order, user, isStepConfirmed, options = {}) {
+  return actionableStepsForUser(order, user, isStepConfirmed, options)[0] || null
 }

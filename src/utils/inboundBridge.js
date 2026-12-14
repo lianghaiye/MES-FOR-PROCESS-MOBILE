@@ -1,6 +1,8 @@
 import { generateInboundDocNo, formatDateTime, createInboundTaskId } from '@/utils/productInboundNo'
 import { upsertInboundTask } from '@/utils/inboundTaskStore'
 import { resolveInboundTypeByProduct } from '@/utils/resolveInboundType'
+import { evaluateQcInboundGate, isProductionDispositionScope, resolveInboundableQty } from '@/utils/qcDisposition'
+import { attachQcTaskInboundOrder } from '@/utils/qcTaskBridge'
 
 export const INBOUND_STORAGE_KEY = 'i_doms_inbound_orders'
 
@@ -237,6 +239,96 @@ export function appendInboundFromMiniProgram(payload) {
   })
 
   return { ok: true, order: created[0] || null, orders: created, taskId }
+}
+
+function inboundTypeOfQc(bizScope) {
+  if (bizScope === '成品检') return '成品入库'
+  if (bizScope === '生产过程检') return '半成品入库'
+  if (bizScope === '外协回货检') return '外协入库'
+  return '采购入库'
+}
+
+function warehouseOfQcLine(task, line) {
+  if (line.receivingWarehouse) return line.receivingWarehouse
+  if (task.bizScope === '成品检') return '成品仓'
+  if (isProductionDispositionScope(task.bizScope)) return '中转罐'
+  return '原料仓'
+}
+
+/** 化验完成后按合格 + 让步数量生成待入库单，并回写到化验单 */
+export function createInboundFromQcTask(task) {
+  const gate = evaluateQcInboundGate(task)
+  if (!gate.ok) {
+    const skipped = String(task?.inboundOrderNo || '').trim() || task?.qcStatus !== '已完成'
+    return { ok: false, skipped: Boolean(skipped) && task?.qcStatus === '已完成', message: gate.message }
+  }
+
+  const orders = loadInboundOrders()
+  const groups = new Map()
+  ;(task.lineItems || []).forEach((line) => {
+    const qty = resolveInboundableQty(line)
+    if (!(qty > 0)) return
+    const warehouse = warehouseOfQcLine(task, line)
+    const bucket = groups.get(warehouse) || []
+    bucket.push(
+      createInboundLine({
+        itemCode: line.itemCode || '',
+        itemName: line.itemName || line.productName || '',
+        specModel: line.specModel || '',
+        unit: line.unit || 'kg',
+        qty,
+        warehouse,
+        lineSource: '化验',
+        sourceDocNo: task.qcNo || '',
+      }),
+    )
+    groups.set(warehouse, bucket)
+  })
+  if (!groups.size) {
+    return { ok: false, skipped: false, message: '合格与让步数量均为 0，未生成入库单' }
+  }
+
+  const inboundType = inboundTypeOfQc(task.bizScope)
+  const created = []
+  let index = 0
+  for (const [warehouse, lineItems] of groups) {
+    index += 1
+    const docNo = generateInboundDocNo(orders.concat(created))
+    created.push(
+      createInboundOrder({
+        id: groups.size > 1 ? `ib-qc-${task.id}-${index}` : `ib-qc-${task.id}`,
+        docNo,
+        inboundType,
+        status: '待入库',
+        warehouse,
+        itemType: inboundType === '成品入库' ? '产品' : '物料',
+        sourceOrderNo: task.batchNo || task.sourceDocNo || '',
+        sourceType: task.bizScope || '',
+        supplier: task.supplier || '',
+        handler: task.inspector || '',
+        creator: task.inspector || '',
+        remark: `化验单 ${task.qcNo || ''} 完成后生成`.trim(),
+        qcTaskId: task.id,
+        qcNo: task.qcNo || '',
+        sourceChannel: 'mini-program',
+        lineItems,
+      }),
+    )
+  }
+  orders.unshift(...created)
+  saveInboundOrders(orders)
+  const nos = created.map((order) => order.docNo).filter(Boolean)
+  attachQcTaskInboundOrder(task.id, {
+    inboundOrderNo: nos.join('、'),
+    inboundOrderId: created[0]?.id || '',
+  })
+  return {
+    ok: true,
+    skipped: false,
+    orders: created,
+    order: created[0] || null,
+    message: `已生成入库单「${nos.join('、')}」`,
+  }
 }
 
 export function getInboundOrderById(id) {

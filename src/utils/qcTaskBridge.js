@@ -12,6 +12,13 @@ import {
   buildSharedFactoryQcSeed,
   buildSharedQcTemplateSeed,
 } from '@/mock/qcSharedSeed'
+import {
+  buildTreatmentPlanSummary,
+  ensurePassDispositionDefault,
+  getDispositionFieldLabels,
+  isMultiBucketDisposition,
+  validateDispositionQty,
+} from '@/utils/qcDisposition'
 
 export const QC_TASK_STORAGE_KEY = 'i_doms_qc_tasks'
 export const QC_TASK_STORAGE_VERSION = 3
@@ -417,6 +424,8 @@ export function getQcList(filters = {}) {
           r.salesOrderNo?.includes(k) ||
           r.outboundDocNo?.includes(k) ||
           r.workOrderNo?.includes(k) ||
+          r.batchNo?.includes(k) ||
+          r.processName?.includes(k) ||
           r.itemName?.includes(k) ||
           r.itemCode?.includes(k) ||
           r.creator?.includes(k) ||
@@ -496,7 +505,18 @@ export function ensureSharedQcDemoSeed({ force = false } = {}) {
   } else {
     const demoTpls = buildSharedQcTemplateSeed()
     const demoCodes = new Set(demoTpls.map((t) => t.code))
-    const kept = templates.filter((t) => !demoCodes.has(t.code))
+    const legacyDemoCodes = new Set([
+      'QCT-USR-LL-001',
+      'QCT-USR-LL-002',
+      'QCT-USR-LL-003',
+      'QCT-USR-WX-001',
+      'QCT-USR-002',
+      'QCT-USR-001',
+      'QCT-USR-CC-001',
+    ])
+    const kept = templates.filter(
+      (t) => !demoCodes.has(t.code) && !legacyDemoCodes.has(t.code),
+    )
     writeStore(QC_TEMPLATE_STORAGE_KEY, {
       version: QC_TEMPLATE_STORAGE_VERSION,
       templates: [...demoTpls, ...kept],
@@ -566,28 +586,17 @@ function findConclusionValue(line) {
   return String(hit?.value ?? '').trim()
 }
 
-function validateDisposition(line, bizScope) {
-  if (!isInboundQcBizScope(bizScope)) return { ok: true }
+function prepareDisposition(line, task) {
+  if (!isMultiBucketDisposition(task?.bizScope)) return { ok: true }
   const mapped = resolveLineResult(line)
   const raw = findConclusionValue(line)
-  if (!needTreatment(raw, mapped)) return { ok: true }
-
-  const base =
-    Number(
-      (line.fieldValues || []).find((v) => v.fieldCode === 'QC_INSPECT_QTY')?.value ??
-        line.inspectQty,
-    ) || 0
-  const accept = Math.max(0, Number(line.acceptInboundQty) || 0)
-  const ret = Math.max(0, Number(line.returnQty) || 0)
-  const exch = Math.max(0, Number(line.exchangeQty) || 0)
-  const sum = accept + ret + exch
-  if (sum - base > 0.0001) {
-    return { ok: false, message: '合格入库+退货+换货不可超过质检数量' }
+  ensurePassDispositionDefault(line, task, { mapped, raw })
+  if (getDispositionFieldLabels(task.bizScope).mergeRejectBuckets) {
+    line.returnQty = Math.max(0, Number(line.returnQty) || 0) + Math.max(0, Number(line.exchangeQty) || 0)
+    line.exchangeQty = 0
   }
-  if (mapped === QC_TASK_RESULT.PARTIAL && sum <= 0) {
-    return { ok: false, message: '部分合格请至少填写一项处置数量（合格入库/退货/换货）' }
-  }
-  return { ok: true }
+  line.treatmentPlan = buildTreatmentPlanSummary(task.bizScope, line)
+  return validateDispositionQty(line, task, { mapped, raw })
 }
 
 function syncReceiptAfterSubmit(task) {
@@ -684,15 +693,16 @@ export function submitQcInspection(id, payload = {}) {
       return { ok: false, message: `请为「${lineItem.itemName || lineItem.itemCode}」选择质检结果` }
     }
     const raw = findConclusionValue(lineItem)
-    if (needTreatment(raw, mapped) && !String(lineItem.treatmentPlan || '').trim()) {
-      return { ok: false, message: `请为「${lineItem.itemName || lineItem.itemCode}」选择处理方案` }
-    }
-    const qtyCheck = validateDisposition(lineItem, current.bizScope)
-    if (!qtyCheck.ok) {
-      return {
-        ok: false,
-        message: `「${lineItem.itemName || lineItem.itemCode}」：${qtyCheck.message}`,
+    if (isMultiBucketDisposition(current.bizScope)) {
+      const qtyCheck = prepareDisposition(lineItem, current)
+      if (!qtyCheck.ok) {
+        return {
+          ok: false,
+          message: `「${lineItem.itemName || lineItem.itemCode}」：${qtyCheck.message}`,
+        }
       }
+    } else if (needTreatment(raw, mapped) && !String(lineItem.treatmentPlan || '').trim()) {
+      return { ok: false, message: `请为「${lineItem.itemName || lineItem.itemCode}」选择处理方案` }
     }
   }
 
@@ -756,4 +766,182 @@ export function submitQcInspection(id, payload = {}) {
     qcResult,
     task: getQcById(id),
   }
+}
+
+/**
+ * 产出登记勾选「发起产出化验」后生成成品检。
+ * 同一产出行已有未终止检单时默认复用，forceNew 才再开一张。
+ */
+export function createOutputAssayTask({
+  orderId,
+  batchNo,
+  stepNo,
+  stepName,
+  itemId,
+  itemCode,
+  itemName,
+  unit,
+  qty,
+  operator,
+  forceNew = false,
+  existingTaskId = '',
+} = {}) {
+  ensureSharedQcDemoSeed()
+  const templates = loadTemplates()
+  const template =
+    templates.find((row) => row.code === 'QCT-FG-001' && row.status !== '停用') ||
+    templates.find((row) => row.bizScope === '成品检' && row.status !== '停用')
+  if (!template) return { ok: false, message: '未匹配到可用的成品检模板' }
+
+  const tasks = loadQcTasksRaw()
+  if (existingTaskId && !forceNew) {
+    const prev = tasks.find((row) => row.id === existingTaskId)
+    if (prev && prev.qcStatus !== '已终止') {
+      return { ok: true, task: prev, created: false }
+    }
+  }
+
+  const now = formatNow()
+  const id = `qc-out-${orderId}-${stepNo}-${itemId || 'item'}-${Date.now()}`
+  const qcNo = `CCHY${now.replace(/\D/g, '').slice(0, 14)}`
+  const planned = Number(qty) > 0 ? Number(qty) : 1
+  const inspectQty = Math.max(0.1, Number((planned * 0.01).toFixed(3)))
+  const task = {
+    id,
+    qcNo,
+    bizScope: '成品检',
+    qcStatus: '待质检',
+    qcResult: '',
+    sourceType: 'batch_output',
+    sourceDocId: orderId,
+    sourceDocNo: batchNo || '',
+    batchNo: batchNo || '',
+    workOrderNo: batchNo || '',
+    processName: stepName || '',
+    processIndex: Number(stepNo) || 0,
+    itemCode: itemCode || itemId || '',
+    itemName: itemName || '',
+    unit: unit || 'kg',
+    scheduleQty: planned,
+    templateId: template.id,
+    templateCode: template.code,
+    templateName: template.name,
+    creator: operator || '',
+    createdAt: now,
+    updatedAt: now,
+    remark: `批次 ${batchNo || ''} · 产出 ${itemName || ''} · 成品检`,
+    inspectMethod: '抽检',
+    lineItems: [
+      {
+        id: `${id}-1`,
+        itemCode: itemCode || itemId || '',
+        itemName: itemName || '',
+        unit: unit || 'kg',
+        scheduleQty: planned,
+        receiptQty: planned,
+        inspectQty,
+        inspectMethod: '抽检',
+        templateId: template.id,
+        templateCode: template.code,
+        templateName: template.name,
+        sheetPassRule: template.sheetPassRule || 'allPass',
+        sheetConclusionOptionItems: template.sheetConclusionOptionItems || [],
+        fieldValues: [],
+      },
+    ],
+  }
+  tasks.unshift(task)
+  saveQcTasks(tasks)
+  return { ok: true, task, created: true }
+}
+
+function demoFinishedOutputQcTask() {
+  return {
+    id: 'qc-demo-output-fg',
+    qcNo: 'CCHY20261207021',
+    bizScope: '成品检',
+    qcStatus: '已完成',
+    qcResult: '质检通过',
+    sourceType: 'batch_output',
+    sourceDocId: 'bo-output-ready',
+    sourceDocNo: 'BO20261207001',
+    batchNo: 'BO20261207001',
+    workOrderNo: 'BO20261207001',
+    processName: '成品入库',
+    processIndex: 3,
+    sampleLocation: '成品仓',
+    itemCode: 'LI2CO3-BAT',
+    itemName: '电池级碳酸锂',
+    specModel: '主含量 ≥99.5%',
+    unit: 'kg',
+    scheduleQty: 14,
+    templateId: 'qct-fg',
+    templateCode: 'QCT-FG-001',
+    templateName: '产出含量化验',
+    creator: '储运岗',
+    createdAt: '2026-12-07 11:30:00',
+    updatedAt: '2026-12-07 14:20:00',
+    inspector: '化验员',
+    inspectedAt: '2026-12-07 14:20:00',
+    entryChannel: 'miniprogram',
+    inspectMethod: '抽检',
+    remark: '主含量 99.6%，符合电池级标准，整批可入库存。',
+    lineItems: [
+      {
+        id: 'qc-demo-output-fg-1',
+        itemCode: 'LI2CO3-BAT',
+        itemName: '电池级碳酸锂',
+        specModel: '主含量 ≥99.5%',
+        unit: 'kg',
+        scheduleQty: 14,
+        receiptQty: 14,
+        inspectQty: 0.14,
+        inspectMethod: '抽检',
+        lineQcResult: '质检通过',
+        acceptInboundQty: 14,
+        concessionQty: 0,
+        returnQty: 0,
+        exchangeQty: 0,
+        treatmentPlan: '合格14',
+        templateId: 'qct-fg',
+        templateCode: 'QCT-FG-001',
+        templateName: '产出含量化验',
+        sheetPassRule: 'allPass',
+        fieldValues: [
+          { fieldCode: 'LI2CO3', value: '99.6' },
+          { fieldCode: 'QC_CONCLUSION', value: '合格' },
+        ],
+      },
+    ],
+  }
+}
+
+/** 演示：批次指令成品入库步可直接看到的已完成成品检 */
+export function ensureDemoFinishedOutputQc() {
+  ensureSharedQcDemoSeed()
+  const tasks = loadQcTasksRaw()
+  const demo = demoFinishedOutputQcTask()
+  const existing = tasks.find((row) => row.id === demo.id)
+  if (existing) {
+    existing.qcResult = demo.qcResult
+    existing.remark = demo.remark
+    existing.inspector = demo.inspector
+    existing.inspectedAt = demo.inspectedAt
+    existing.lineItems = demo.lineItems
+    saveQcTasks(tasks)
+    return
+  }
+  tasks.unshift(demo)
+  saveQcTasks(tasks)
+}
+
+export function attachQcTaskInboundOrder(id, { inboundOrderNo = '', inboundOrderId = '' } = {}) {
+  const tasks = loadQcTasksRaw()
+  const row = tasks.find((item) => item.id === id)
+  if (!row) return { ok: false, message: '质检任务不存在' }
+  row.inboundOrderNo = inboundOrderNo
+  row.inboundOrderId = inboundOrderId
+  row.updatedAt = formatNow()
+  saveQcTasks(tasks)
+  return { ok: true, task: getQcById(id) }
 }
