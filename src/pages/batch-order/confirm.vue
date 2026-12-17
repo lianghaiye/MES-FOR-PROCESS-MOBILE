@@ -29,10 +29,10 @@
 
     <view v-if="operable && !confirmed" class="card">
       <text class="section">通用记录</text>
-      <text class="hint">操作人、操作时间默认带出，可改。执行设备在确认时选择，有候选从候选中选，没有候选从在用设备中选。出料量、备注选填。</text>
+      <text class="hint">操作人可填多人（顿号分隔）；操作人、操作时间默认带出，可改。执行设备在确认时选择，有候选从候选中选，没有候选从在用设备中选。出料量、备注选填。</text>
       <view class="field">
         <text class="field-label">操作人</text>
-        <input v-model="recordForm.operator" class="input" placeholder="请填写操作人" />
+        <input v-model="recordForm.operator" class="input" placeholder="可填多人，用顿号分隔" />
       </view>
       <view class="field">
         <text class="field-label">操作时间</text>
