@@ -6,6 +6,8 @@ import {
   batchStepConfirmRequiresOutput,
 } from './businessRuleBridge.js'
 import { normalizeDownstreamSpawn } from './downstreamSpawn.js'
+import { qtyInUnit } from './productionUnit.js'
+import { routeUpstreamError } from './routeInstruction.js'
 
 export const ORDER_STATUS_LABEL = {
   pending_release: '待下发',
@@ -57,16 +59,18 @@ export function isExpired(batch, today) {
   return batch.expiryDate <= today
 }
 
-/** 投料来源：线边新料 / 回流料（对齐 Web） */
+/** 投料来源：线边新料 / 回流料 / 上游产出（多配方，对齐 Web） */
 export const FEED_SOURCES = {
   FRESH: 'fresh',
   RECYCLE: 'recycle',
+  HOLD: 'hold_feed',
 }
 
 export function normalizeFeedSource(value) {
-  return String(value || '').trim() === FEED_SOURCES.RECYCLE
-    ? FEED_SOURCES.RECYCLE
-    : FEED_SOURCES.FRESH
+  const text = String(value || '').trim()
+  if (text === FEED_SOURCES.RECYCLE) return FEED_SOURCES.RECYCLE
+  if (text === FEED_SOURCES.HOLD) return FEED_SOURCES.HOLD
+  return FEED_SOURCES.FRESH
 }
 
 const SIDE_STATUSES = new Set([
@@ -85,6 +89,13 @@ export function feedBlockReason(batch, itemId, today, options = {}) {
   if (batch.status === 'rejected') return '不合格批次不能投料'
 
   const source = normalizeFeedSource(options.source)
+  if (source === FEED_SOURCES.HOLD) {
+    if (batch.status !== 'await_hold_feed') return '上游产出只能选待投的上游批次'
+    if (options.productionRouteId && batch.productionRouteId !== options.productionRouteId) {
+      return '不是本路线的上游产出'
+    }
+    return ''
+  }
   if (source === FEED_SOURCES.RECYCLE) {
     if (batch.status === 'await_reuse' || batch.status === 'await_staging') return ''
     return '回流料只能投待回用批次'
@@ -115,9 +126,10 @@ export function normalizeFeedDeductMode(value) {
 export function listFeedableBatches(batches, itemId, today, options = {}) {
   const locationId = String(options.locationId || '').trim()
   const source = normalizeFeedSource(options.source)
+  const productionRouteId = String(options.productionRouteId || '').trim()
   return (batches || [])
     .filter((batch) => {
-      if (feedBlockReason(batch, itemId, today, { source })) return false
+      if (feedBlockReason(batch, itemId, today, { source, productionRouteId })) return false
       if (locationId && String(batch.locationId || '').trim() !== locationId) return false
       return true
     })
@@ -139,19 +151,20 @@ export function listFeedSourceLocations(batches, locations, itemId, today, optio
     if (!id) return
     qtyByLoc.set(id, round3((qtyByLoc.get(id) || 0) + Number(batch.qty || 0)))
   })
-  const unit = feedable[0]?.unit || 'kg'
+  const unit = feedable[0]?.unit || ''
   return (locations || [])
     .filter((loc) => qtyByLoc.has(loc.id))
     .map((loc) => {
       const qty = qtyByLoc.get(loc.id) || 0
       const kindLabel = loc.kind === 'tank' ? '储罐' : '仓库'
+      const unitText = unit ? ` ${unit}` : ''
       return {
         id: loc.id,
         name: loc.name,
         kind: loc.kind === 'tank' ? 'tank' : 'silo',
         qty,
         unit,
-        label: `${loc.name}（${kindLabel} · 可扣 ${qty}${unit}）`,
+        label: `${loc.name}（${kindLabel} · 可扣 ${qty}${unitText}）`,
       }
     })
 }
@@ -320,6 +333,15 @@ function assertRunning(order) {
   if (order.status !== 'running') throw new Error('只有执行中的指令可以操作')
 }
 
+/** 主令完成后锁定各槽；时序开启时上一段未确认则拦住本段。 */
+function assertRouteWritable(state, order) {
+  if (!order?.routeInstructionId || !state) return
+  const main = (state.orders || []).find((row) => row.id === order.routeInstructionId)
+  if (main?.status === 'done') throw new Error('主令已完成，不能再操作')
+  const message = routeUpstreamError(state.orders, order, sequenceEnabled(state))
+  if (message) throw new Error(message)
+}
+
 function sequenceEnabled(state) {
   return Boolean(state?.sequentialSteps)
 }
@@ -343,13 +365,33 @@ export function chargeQtyCheck(order, rawQty) {
   const qty = round3(rawQty)
   if (!(qty > 0)) return { ok: false, message: '下达数量必须大于 0' }
   if (order.sizing !== 'charge') return { ok: false, message: '整批指令的数量在下发时已确定' }
-  if (order.tankCapacity != null && qty > Number(order.tankCapacity)) {
-    return { ok: false, message: `不能超过罐容 ${order.tankCapacity} ${order.tankUnit || order.unit}` }
+  const tankUnit = order.tankUnit || ''
+  const orderUnit = order.unit || ''
+  const capUnit = tankUnit || orderUnit
+  let compareQty = qty
+  if (order.tankCapacity != null || (order.tankOperating != null && order.tankOperating !== '')) {
+    if (tankUnit && orderUnit && tankUnit !== orderUnit) {
+      const converted = qtyInUnit(qty, orderUnit, tankUnit)
+      if (!converted.ok) {
+        return {
+          ok: true,
+          qty,
+          warning: `下达 ${qty} ${orderUnit} 与罐容单位「${tankUnit}」无法换算，不按数量拦截`,
+        }
+      }
+      compareQty = converted.qty
+    }
+  }
+  if (order.tankCapacity != null && compareQty > Number(order.tankCapacity)) {
+    return {
+      ok: false,
+      message: `不能超过罐容 ${order.tankCapacity} ${capUnit}`,
+    }
   }
   const operating = Number(order.tankOperating)
   const warning =
-    order.tankOperating != null && order.tankOperating !== '' && qty > operating
-      ? `超过运行上限 ${order.tankOperating} ${order.tankUnit || order.unit}，仍允许确认`
+    order.tankOperating != null && order.tankOperating !== '' && compareQty > operating
+      ? `超过运行上限 ${order.tankOperating} ${capUnit}，仍允许确认`
       : ''
   return { ok: true, qty, warning }
 }
@@ -371,6 +413,7 @@ export function applyConfirmChargeQty(state, { orderId, qty, operator, at }) {
 export function applySaveParams(state, { orderId, stepNo, values, operator, at }) {
   const order = findOrder(state, orderId)
   assertRunning(order)
+  assertRouteWritable(state, order)
   const step = findStep(order, stepNo)
   assertStepOpen(state, order, step)
   const targets = step.targets || []
@@ -494,7 +537,9 @@ function assertLineCalculable(line, order, batch, step, { allowEmptyContent = fa
   if (!line || line.unplanned) return { reference, calculated }
   reference = referenceQty(line, order)
   calculated = calculatedQty(line, order, batch, step)
-  if (line.calcMode !== 'assay' && reference == null) throw new Error('请先确认下达数量')
+  if (line.calcMode !== 'assay' && reference == null) {
+    throw new Error('指令缺少下达数量，请在 Web 指定下发时填写')
+  }
   if (line.calcMode === 'content' && calculated == null && !allowEmptyContent) {
     throw new Error(`${batch.itemName || '该原料'}没有实测含量，不能过账`)
   }
@@ -564,9 +609,109 @@ export function applyRemoveUnplannedFeedLine(state, { orderId, stepNo, lineId })
   return order
 }
 
+function assertLightRunning(order) {
+  if (order?.instructionMode !== 'light') throw new Error('不是轻量指令')
+  if (order.status !== 'running') throw new Error('执行中的指令才能操作')
+}
+
+function isCustomerSupplyBatch(batch) {
+  return Boolean(batch?.customerSupply) || batch?.supplyForm === '客供'
+}
+
+/** 轻量指令投料：不看配方行、不看工艺阶段。 */
+export function applyPostLightFeed(state, input, today) {
+  const order = findOrder(state, input.orderId)
+  assertLightRunning(order)
+  const take = round3(input.actualQty)
+  if (!(take > 0)) throw new Error('实投量须大于 0')
+  const batch = (state.batches || []).find((row) => row.id === input.batchId)
+  const reason = feedBlockReason(batch, '', today)
+  if (reason) throw new Error(reason)
+  const customerSupply = isCustomerSupplyBatch(batch)
+  if (order.lightType === 'self' && customerSupply) throw new Error('自制指令不能投客供批次')
+  if (order.lightType !== 'self' && !customerSupply && !input.allowPlantAux) {
+    throw new Error('代工请选择客供批次；本厂辅料需单独选择')
+  }
+  if (order.lightType !== 'self' && customerSupply) {
+    const batchCustomer = String(batch.customerName || '').trim()
+    const orderCustomer = String(order.customerName || '').trim()
+    if (batchCustomer && orderCustomer && batchCustomer !== orderCustomer) {
+      throw new Error('该客供批次不属于本单客户')
+    }
+  }
+  if (take > Number(batch.qty) + 1e-9) throw new Error('超过批次可用量')
+  batch.qty = round3(Number(batch.qty) - take)
+  if (!Array.isArray(order.feeds)) order.feeds = []
+  order.feeds.push({
+    id: `feed-light-${Date.now()}`,
+    stepNo: 0,
+    itemId: batch.itemId,
+    itemName: batch.itemName,
+    unit: batch.unit || order.unit,
+    materialBatchId: batch.id,
+    batchNo: batch.batchNo,
+    actualQty: take,
+    qty: take,
+    contentUsed: batch.content ?? null,
+    locationId: batch.locationId || '',
+    locationName: batch.locationName || '',
+    operator: input.operator || '',
+    at: input.at,
+  })
+  return order
+}
+
+/** 轻量指令只登记表头成品，不生成化验，不计算得率。 */
+export function applyPostLightOutput(state, input) {
+  const order = findOrder(state, input.orderId)
+  assertLightRunning(order)
+  const take = round3(input.qty)
+  if (!(take > 0)) throw new Error('实产须大于 0')
+  const locationId = String(input.locationId || '').trim()
+  const location = (state.locations || []).find((row) => row.id === locationId)
+  if (!location || location.kind === 'tank') throw new Error('请选择仓库或料仓')
+  const seq = (order.outputsPosted || []).length + 1
+  const batchNo = `${order.batchNo}-FG${seq > 1 ? `-${seq}` : ''}`
+  const batch = {
+    id: `mb-light-${Date.now()}`,
+    batchNo,
+    itemId: order.itemId || '',
+    itemName: order.productName,
+    unit: order.unit,
+    status: 'await_inbound',
+    qty: take,
+    locationId,
+    locationName: location.name,
+    salesOrderId: order.salesOrderId || '',
+    salesOrderNo: order.salesOrderNo || '',
+    customerName: order.customerName || '',
+    sourceType: 'output',
+    sourceId: order.id,
+  }
+  state.batches.push(batch)
+  if (!Array.isArray(order.outputsPosted)) order.outputsPosted = []
+  order.outputsPosted.push({
+    id: `out-light-${Date.now()}`,
+    role: 'main',
+    itemName: order.productName,
+    unit: order.unit,
+    qty: take,
+    batchNo,
+    batchId: batch.id,
+    locationId,
+    locationName: location.name,
+    disposition: 'warehouse',
+    salesOrderNo: order.salesOrderNo || '',
+    operator: input.operator || '',
+    at: input.at,
+  })
+  return order
+}
+
 export function applyPostFeed(state, input, today) {
   const order = findOrder(state, input.orderId)
   assertRunning(order)
+  assertRouteWritable(state, order)
   const step = findStep(order, input.stepNo)
   const take = round3(input.actualQty)
   if (!(take > 0)) throw new Error('实加量须大于 0')
@@ -575,7 +720,13 @@ export function applyPostFeed(state, input, today) {
   const feedSource = normalizeFeedSource(
     input.feedSource || (batch?.status === 'await_reuse' ? FEED_SOURCES.RECYCLE : FEED_SOURCES.FRESH),
   )
-  const reason = feedBlockReason(batch, itemId, today, { source: feedSource })
+  if (feedSource === FEED_SOURCES.HOLD && !order.productionRouteId) {
+    throw new Error('单配方请用线边新料或回流料')
+  }
+  const reason = feedBlockReason(batch, itemId, today, {
+    source: feedSource,
+    productionRouteId: order.productionRouteId,
+  })
   if (reason) throw new Error(reason)
   if (take > Number(batch.qty) + 1e-9) throw new Error('超过批次可用量')
 
@@ -625,6 +776,10 @@ export function applyPostFeed(state, input, today) {
 export function applyPostFeedByLocation(state, input, today) {
   const order = findOrder(state, input.orderId)
   assertRunning(order)
+  assertRouteWritable(state, order)
+  if (normalizeFeedSource(input.feedSource) === FEED_SOURCES.HOLD) {
+    throw new Error('上游产出请选批次，不能按库位扣减')
+  }
   const step = findStep(order, input.stepNo)
   const take = round3(input.actualQty)
   if (!(take > 0)) throw new Error('实加量须大于 0')
@@ -796,6 +951,7 @@ export function listCardHint(order, step, { canOperate = true } = {}) {
 export function applyConfirmStep(state, { orderId, stepNo, operator, at, equipmentId, outputQty, remark }) {
   const order = findOrder(state, orderId)
   assertRunning(order)
+  assertRouteWritable(state, order)
   const step = findStep(order, stepNo)
   const errors = stepConfirmErrors(order, step, { sequential: sequenceEnabled(state) })
   if (errors.length) throw new Error(errors[0])
@@ -823,6 +979,7 @@ export function applyConfirmStep(state, { orderId, stepNo, operator, at, equipme
     equipmentId: device.id,
     equipmentName: device.name,
     outputQty: postedOutput,
+    outputUnit: order.unit || '',
     remark: String(remark || '').trim(),
   })
   return order
@@ -1004,6 +1161,7 @@ function locationPlaceholder(disposition) {
 export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) {
   const order = findOrder(state, orderId)
   assertRunning(order)
+  assertRouteWritable(state, order)
   const step = findStep(order, stepNo)
   const outputs = step.outputs || []
   if (!outputs.length) throw new Error('本步没有产出')
@@ -1072,6 +1230,7 @@ export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) 
       locationId: loc?.id || '',
       locationName: loc?.name || '',
       disposition,
+      productionRouteId: order.productionRouteId && disposition === 'hold_feed' ? order.productionRouteId : '',
       inboundAt: at,
       sourceType: 'output',
       sourceId: order.id,
@@ -1164,7 +1323,10 @@ export function batchStatusLabel(status) {
 }
 
 export function feedSourceLabel(source) {
-  return normalizeFeedSource(source) === FEED_SOURCES.RECYCLE ? '回流料' : '线边新料'
+  const value = normalizeFeedSource(source)
+  if (value === FEED_SOURCES.RECYCLE) return '回流料'
+  if (value === FEED_SOURCES.HOLD) return '上游产出'
+  return '线边新料'
 }
 
 /**

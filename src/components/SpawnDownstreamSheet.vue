@@ -4,8 +4,8 @@
       <text class="title">{{ records.length > 1 ? '合并开下游指令' : '生成下游指令' }}</text>
       <text class="line">物料：{{ itemText }}</text>
       <text class="line">笔数：{{ records.length }} · 可开 {{ qtyText }}</text>
-      <text class="line">基准批量 {{ baseText }} · 本次 {{ slotsText }}</text>
-      <text class="line">开完剩余 {{ remainderText }}</text>
+      <text class="line">每槽交接 {{ feedPerText }} · 本次 {{ slotsText }}</text>
+      <text class="line">子令基准批量 {{ chargeText }} · 开完剩余 {{ remainderText }}</text>
       <text v-if="planMessage" class="hint">{{ planMessage }}</text>
       <text v-for="row in records" :key="row.batchId" class="line">
         {{ row.batchNo || '—' }} · {{ row.qty }} {{ row.unit || '' }}
@@ -90,20 +90,47 @@ const selectedChoice = computed(() =>
 const plan = computed(() => {
   const rows = props.records || []
   const available = rows.reduce((total, row) => total + outputDownstreamRemainQty(row), 0)
-  const unit = rows[0]?.unit || selectedChoice.value?.unit || 'kg'
+  const handoffUnit = rows[0]?.unit || selectedChoice.value?.handoffUnit || ''
   if (!selectedChoice.value) {
-    return { ok: false, message: '请选择下游配方', slots: 0, base: 0, remainder: available, unit }
+    return {
+      ok: false,
+      message: '请选择下游配方',
+      slots: 0,
+      base: 0,
+      remainder: available,
+      unit: handoffUnit,
+    }
+  }
+  const feedPer = Number(selectedChoice.value.feedPerCharge) || 0
+  if (!(feedPer > 0)) {
+    return {
+      ok: false,
+      message: '下游配方未配置该交接料的投料行',
+      slots: 0,
+      base: 0,
+      remainder: available,
+      unit: handoffUnit,
+    }
   }
   return {
-    ...planDownstreamCharges(available, selectedChoice.value.baseBatchQty, unit),
-    unit,
+    ...planDownstreamCharges(available, feedPer, handoffUnit),
+    unit: handoffUnit,
+    chargeQty: Number(selectedChoice.value.baseBatchQty) || 0,
+    mainUnit: selectedChoice.value.mainUnit || selectedChoice.value.unit || '',
   }
 })
-const baseText = computed(() =>
+const feedPerText = computed(() =>
   plan.value.base > 0 ? `${plan.value.base} ${plan.value.unit || ''}`.trim() : '—',
 )
+const chargeText = computed(() => {
+  const qty = Number(plan.value.chargeQty) || 0
+  if (!(qty > 0)) return '—'
+  return `${qty} ${plan.value.mainUnit || ''}`.trim()
+})
 const slotsText = computed(() =>
-  plan.value.slots > 0 ? `${plan.value.slots} 张，每张 ${plan.value.base} ${plan.value.unit || ''}`.trim() : '不开',
+  plan.value.slots > 0
+    ? `${plan.value.slots} 张（每张交接 ${plan.value.base} ${plan.value.unit || ''}）`.trim()
+    : '不开',
 )
 const remainderText = computed(() => `${plan.value.remainder ?? '—'} ${plan.value.unit || ''}`.trim())
 const planMessage = computed(() => (plan.value.ok ? '' : plan.value.message || ''))

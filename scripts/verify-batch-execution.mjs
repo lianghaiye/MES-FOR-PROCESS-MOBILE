@@ -24,6 +24,7 @@ import {
   stepConfirmErrors,
 } from '../src/utils/batchExecution.js'
 import { actionableStepsForUser, orderVisibleToUser } from '../src/utils/batchVisibility.js'
+import { chargeSegmentOpen, isRouteEntryStage, routeUpstreamError } from '../src/utils/routeInstruction.js'
 
 const FRESH = { source: 'fresh' }
 const RECYCLE = { source: 'recycle' }
@@ -589,6 +590,47 @@ try {
 } catch (error) {
   assert(error.message.includes('化验'), error.message)
 }
+
+const routeParent = {
+  id: 'p',
+  formulaName: '净化',
+  status: 'running',
+  steps: [{ stepNo: 1, enabledOnOrder: true }],
+  confirmedSteps: [],
+}
+const routeChild = { productionRouteId: 'r', parentOrderId: 'p' }
+assert(routeUpstreamError([routeParent, routeChild], routeChild, true).includes('净化'), '上游未确认应拦住')
+assert(routeUpstreamError([routeParent, routeChild], routeChild, false) === '', '时序关闭不拦')
+assert(!chargeSegmentOpen([routeParent, routeChild], { ...routeChild, instructionRole: 'charge' }, true), '时序未放开的子令不展示')
+assert(chargeSegmentOpen([routeParent, routeChild], { ...routeChild, instructionRole: 'charge' }, false), '时序关闭时子令展示')
+const routeMain = { id: 'm', rootChargeId: 'p' }
+const routeOrders = [
+  routeMain,
+  { id: 'p', stageId: 'entry' },
+  { id: 'c', stageId: 'later' },
+]
+assert(isRouteEntryStage(routeOrders, routeMain, 'entry'), '入口段不能当再开一槽')
+assert(!isRouteEntryStage(routeOrders, routeMain, 'later'), '后续段可以再开一槽')
+const holdBatch = {
+  id: 'b1',
+  itemId: 'x',
+  qty: 10,
+  status: 'await_hold_feed',
+  productionRouteId: 'r1',
+  expiryControl: false,
+}
+assert(
+  feedBlockReason(holdBatch, 'x', TODAY, { source: 'hold_feed', productionRouteId: 'r1' }) === '',
+  '本路线上游产出可投',
+)
+assert(
+  feedBlockReason(holdBatch, 'x', TODAY, { source: 'hold_feed', productionRouteId: 'r2' }).includes('不是本路线'),
+  '别的路线不能投',
+)
+assert(
+  feedBlockReason(holdBatch, 'x', TODAY, { source: 'fresh' }).includes('合格'),
+  '线边新料不收上游产出',
+)
 
 if (failed) {
   console.error(`${failed} failed`)

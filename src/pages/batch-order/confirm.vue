@@ -29,10 +29,15 @@
 
     <view v-if="operable && !confirmed" class="card">
       <text class="section">通用记录</text>
-      <text class="hint">操作人可填多人（顿号分隔）；操作人、操作时间默认带出，可改。执行设备在确认时选择，有候选从候选中选，没有候选从在用设备中选。出料量、备注选填。</text>
+      <text class="hint">操作人默认当前用户，可多选；操作时间默认带出，可改。执行设备在确认时选择，有候选从候选中选，没有候选从在用设备中选。出料量、备注选填。</text>
       <view class="field">
         <text class="field-label">操作人</text>
-        <input v-model="recordForm.operator" class="input" placeholder="可填多人，用顿号分隔" />
+        <view class="input picker-input" @tap="openOperatorPicker">
+          <text :class="{ placeholder: !recordForm.operator }">
+            {{ recordForm.operator || '请选择操作人（可多选）' }}
+          </text>
+          <text class="picker-arrow">选择</text>
+        </view>
       </view>
       <view class="field">
         <text class="field-label">操作时间</text>
@@ -59,7 +64,7 @@
         <text v-else class="hint">没有可执行设备</text>
       </view>
       <view class="field">
-        <text class="field-label">出料量（kg，选填）</text>
+        <text class="field-label">出料量{{ outputUnitLabel }}（选填）</text>
         <input v-model="recordForm.outputQty" class="input" type="digit" placeholder="本步主流转出量" />
       </view>
       <view class="field">
@@ -91,11 +96,14 @@
     </template>
   </view>
   <view v-else class="page"><view class="empty">未找到步骤</view></view>
+
+  <SelectPersonSheet v-model:open="operatorPickerOpen" :selected="operatorNames" @confirm="onOperatorsPicked" />
 </template>
 
 <script setup>
 import { reactive, ref, computed } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
+import SelectPersonSheet from '@/components/SelectPersonSheet.vue'
 import { confirmStep, getOrder, getVisibleOrder, isBatchStepSequential, saveParams } from '@/store/batchOrderStore'
 import { stepEquipmentOptions } from '@/mock/stepEquipment'
 import {
@@ -111,6 +119,17 @@ import {
 import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 
+function splitOperators(value) {
+  return String(value || '')
+    .split(/[、,，]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function joinOperators(names) {
+  return [...new Set((names || []).map((item) => String(item || '').trim()).filter(Boolean))].join('、')
+}
+
 const orderId = ref('')
 const stepNo = ref(1)
 const order = ref(null)
@@ -124,8 +143,15 @@ const recordForm = reactive({
   outputQty: '',
   remark: '',
 })
+const operatorPickerOpen = ref(false)
+const operatorNames = computed(() => splitOperators(recordForm.operator))
 
 const step = computed(() => order.value?.steps?.find((row) => row.stepNo === Number(stepNo.value)) || null)
+/** 出料量跟本指令主产品主单位 */
+const outputUnitLabel = computed(() => {
+  const unit = String(order.value?.unit || '').trim()
+  return unit ? `（${unit}）` : ''
+})
 const operable = computed(() =>
   Boolean(
     order.value &&
@@ -264,6 +290,14 @@ function onPickEquipment(event) {
   recordForm.equipmentId = equipmentOptions.value[index]?.id || ''
 }
 
+function openOperatorPicker() {
+  operatorPickerOpen.value = true
+}
+
+function onOperatorsPicked(names) {
+  recordForm.operator = joinOperators(names)
+}
+
 function operatedAtText() {
   if (!recordForm.date || !recordForm.time) return ''
   const time = recordForm.time.length === 5 ? `${recordForm.time}:00` : recordForm.time
@@ -366,7 +400,7 @@ function submit() {
       }
       saveParams(orderId.value, stepNo.value, drafted.values, getUser()?.displayName || '')
     }
-    if (!String(recordForm.operator || '').trim()) throw new Error('请填写操作人')
+    if (!String(recordForm.operator || '').trim()) throw new Error('请选择操作人')
     if (!operatedAtText()) throw new Error('请填写操作时间')
     if (!recordForm.equipmentId) throw new Error('请选择执行设备')
     confirmStep(orderId.value, stepNo.value, {
@@ -454,6 +488,24 @@ function submit() {
   background: $bg-page;
   border-radius: 12rpx;
   font-size: 28rpx;
+}
+
+.picker-input {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  box-sizing: border-box;
+}
+
+.picker-input .placeholder {
+  color: #86909c;
+}
+
+.picker-arrow {
+  flex-shrink: 0;
+  color: $primary;
+  font-size: 26rpx;
 }
 
 .footer {

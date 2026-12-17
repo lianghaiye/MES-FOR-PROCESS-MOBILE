@@ -26,6 +26,14 @@
           >
             回流料
           </view>
+          <view
+            v-if="order && order.productionRouteId"
+            class="segment-item"
+            :class="{ active: feedSource === 'hold_feed' }"
+            @tap="setSource('hold_feed')"
+          >
+            上游产出
+          </view>
         </view>
       </view>
 
@@ -79,13 +87,16 @@
 
       <view class="card">
         <text class="field-label">实加量</text>
-        <input v-model="actualQty" class="input" type="digit" placeholder="系统按近效期自动拆批" />
+        <view class="qty-row">
+          <input v-model="actualQty" class="input qty-input" type="digit" placeholder="系统按近效期自动拆批" />
+          <text class="qty-unit">{{ qtyUnit }}</text>
+        </view>
         <view v-if="fifoPreviewText" class="preview">
           <text class="preview-title">将按近效先出拆为</text>
           <text class="hint">{{ fifoPreviewText }}</text>
         </view>
         <text v-if="fifoPreviewError" class="warn">{{ fifoPreviewError }}</text>
-        <button class="btn" @tap="submitFifo">过账</button>
+        <button class="btn" @tap="submitFifo">确认投料</button>
       </view>
     </template>
 
@@ -109,7 +120,6 @@
       >
         <view class="card-head">
           <text class="no">{{ batch.batchNo }}</text>
-          <StatusTag :text="batchStatusLabel(batch.status)" />
         </view>
         <view class="row"><text class="label">物料</text><text class="val">{{ batch.itemName }}</text></view>
         <view class="row"><text class="label">库位</text><text class="val">{{ batch.locationName || '—' }}</text></view>
@@ -128,8 +138,11 @@
 
       <view class="card">
         <text class="field-label">实加量</text>
-        <input v-model="actualQty" class="input" type="digit" placeholder="可以和计算量不同" />
-        <button class="btn" @tap="submitPick">过账</button>
+        <view class="qty-row">
+          <input v-model="actualQty" class="input qty-input" type="digit" placeholder="可以和计算量不同" />
+          <text class="qty-unit">{{ qtyUnit }}</text>
+        </view>
+        <button class="btn" @tap="submitPick">确认投料</button>
       </view>
     </template>
   </view>
@@ -138,7 +151,6 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
-import StatusTag from '@/components/StatusTag.vue'
 import {
   explainScan,
   FEED_DEDUCT_MODES,
@@ -150,8 +162,9 @@ import {
   postFeed,
   postFeedByLocation,
   previewFeedFifo,
+  resolveFeedSourceForItem,
 } from '@/store/batchOrderStore'
-import { batchStatusLabel, calculatedQty, referenceText } from '@/utils/batchExecution'
+import { calculatedQty, referenceText } from '@/utils/batchExecution'
 import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 
@@ -166,11 +179,21 @@ const selectedLocationId = ref('')
 const actualQty = ref('')
 const scanText = ref('')
 const feedSource = ref(FEED_SOURCES.FRESH)
+const sourceFromQuery = ref('')
+const sourceReady = ref(false)
 const deductMode = ref(FEED_DEDUCT_MODES.LOCATION_FIFO)
 const paramMode = ref(FEED_DEDUCT_MODES.EITHER)
 
 const line = computed(() => order.value?.feedLines?.find((row) => row.id === lineId.value) || null)
 const pageTitle = computed(() => (line.value?.unplanned ? '计划外投料' : '投料'))
+/** 实加量单位跟本行物料，不跟指令下达数量单位 */
+const qtyUnit = computed(() => {
+  if (line.value?.unit) return line.value.unit
+  if (selectedBatch.value?.unit) return selectedBatch.value.unit
+  const loc = locations.value.find((row) => row.id === selectedLocationId.value)
+  if (loc?.unit) return loc.unit
+  return ''
+})
 const refText = computed(() => (line.value && order.value ? referenceText(line.value, order.value) : '—'))
 const preferredBatchText = computed(() => {
   const batches = line.value?.preferredBatches || []
@@ -191,11 +214,11 @@ const fifoOnly = computed(() => paramMode.value === FEED_DEDUCT_MODES.LOCATION_F
 const pickOnly = computed(() => paramMode.value === FEED_DEDUCT_MODES.BATCH_PICK)
 const showModeSwitch = computed(() => paramMode.value === FEED_DEDUCT_MODES.EITHER)
 const isFifo = computed(() => deductMode.value === FEED_DEDUCT_MODES.LOCATION_FIFO)
-const emptyBatchText = computed(() =>
-  feedSource.value === FEED_SOURCES.RECYCLE
-    ? '没有可投的回流批次（待回用）。'
-    : '没有可投批次。待检、不合格、过期和回流批次不会出现在这里。',
-)
+const emptyBatchText = computed(() => {
+  if (feedSource.value === FEED_SOURCES.HOLD) return '本路线还没有待投的上游产出。'
+  if (feedSource.value === FEED_SOURCES.RECYCLE) return '没有可投的回流批次（待回用）。'
+  return '没有可投批次。待检、不合格、过期和回流批次不会出现在这里。'
+})
 
 const fifoPreview = computed(() => {
   if (!isFifo.value || !selectedLocationId.value || !actualQty.value || !line.value?.itemId) {
@@ -220,6 +243,7 @@ onLoad((query) => {
   orderId.value = query.id || ''
   stepNo.value = Number(query.stepNo || 1)
   lineId.value = query.lineId || ''
+  sourceFromQuery.value = String(query.source || '').trim()
 })
 
 onShow(() => {
@@ -246,7 +270,10 @@ function reloadCandidates() {
     selectedLocationId.value = ''
     return
   }
-  batches.value = listSelectableBatches(itemId, { source: feedSource.value })
+  batches.value = listSelectableBatches(itemId, {
+    source: feedSource.value,
+    productionRouteId: order.value?.productionRouteId,
+  })
   locations.value = listFeedLocations(itemId, { source: feedSource.value })
   const preferred = line.value?.preferredBatchId
   selectedId.value =
@@ -256,8 +283,21 @@ function reloadCandidates() {
   selectedLocationId.value = locations.value[0]?.id || ''
 }
 
+function pickInitialSource() {
+  const q = sourceFromQuery.value
+  if (q === FEED_SOURCES.HOLD && order.value?.productionRouteId) return FEED_SOURCES.HOLD
+  if (q === FEED_SOURCES.RECYCLE || q === FEED_SOURCES.FRESH) return q
+  if (!line.value?.itemId) return FEED_SOURCES.FRESH
+  return resolveFeedSourceForItem(order.value, line.value.itemId) || FEED_SOURCES.FRESH
+}
+
 function reload() {
   order.value = getOrder(orderId.value)
+  if (!sourceReady.value) {
+    feedSource.value = pickInitialSource()
+    sourceFromQuery.value = ''
+    sourceReady.value = true
+  }
   applyDeductModeForSource()
   reloadCandidates()
 }
@@ -287,7 +327,10 @@ function scan() {
 function matchScan() {
   const code = scanText.value.trim()
   if (!code) return
-  const result = explainScan(code, line.value?.itemId, { source: feedSource.value })
+  const result = explainScan(code, line.value?.itemId, {
+    source: feedSource.value,
+    productionRouteId: order.value?.productionRouteId,
+  })
   if (!result.ok) {
     uni.showToast({ title: result.message, icon: 'none' })
     return
@@ -318,10 +361,7 @@ function submitPick() {
       unplanned: Boolean(line.value.unplanned),
       operator: getUser()?.displayName || '',
     })
-    uni.showToast({
-      title: feedSource.value === FEED_SOURCES.RECYCLE ? '回流投料已过账' : '已过账',
-      icon: 'success',
-    })
+    uni.showToast({ title: '投料成功', icon: 'success' })
     setTimeout(() => uni.navigateBack(), 400)
   } catch (error) {
     uni.showToast({ title: error.message, icon: 'none' })
@@ -343,13 +383,7 @@ function submitFifo() {
       unplanned: Boolean(line.value.unplanned),
       operator: getUser()?.displayName || '',
     })
-    uni.showToast({
-      title:
-        feedSource.value === FEED_SOURCES.RECYCLE
-          ? '回流料已按近效先出过账'
-          : '已按近效先出过账',
-      icon: 'success',
-    })
+    uni.showToast({ title: '投料成功', icon: 'success' })
     setTimeout(() => uni.navigateBack(), 400)
   } catch (error) {
     uni.showToast({ title: error.message, icon: 'none' })
@@ -424,6 +458,24 @@ function submitFifo() {
   padding: 0 20rpx;
   background: $bg-page;
   border-radius: 12rpx;
+}
+
+.qty-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-top: 8rpx;
+}
+
+.qty-input {
+  margin: 0;
+}
+
+.qty-unit {
+  flex-shrink: 0;
+  min-width: 48rpx;
+  font-size: 28rpx;
+  color: $text-secondary;
 }
 
 .field-label {

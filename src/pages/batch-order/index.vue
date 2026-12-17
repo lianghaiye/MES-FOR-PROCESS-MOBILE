@@ -6,7 +6,7 @@
         <input
           v-model="keyword"
           class="search-input"
-          placeholder="搜索批次号 / 产品 / 编码 / 来源"
+          placeholder="搜索批次号 / 产品 / 编码 / 来源 / 工序"
           confirm-type="search"
         />
       </view>
@@ -46,22 +46,28 @@
 
     <view v-if="!list.length" class="empty">暂无本岗可见的批次指令</view>
 
-    <view
-      v-for="item in list"
-      :key="item.id"
-      class="card"
-      @tap="onCardTap(item)"
-    >
+    <template v-for="(item, index) in list" :key="item.cardKey || item.id">
+      <view v-if="mainGroupHead(item, index)" class="group-head">
+        <text class="group-head-label">主令</text>
+        <text class="group-head-text">{{ mainGroupHead(item, index) }}</text>
+        <text v-if="mainReleaseTime(item)" class="group-head-time">{{ mainReleaseTime(item) }}</text>
+      </view>
+      <view v-if="orderGroupHead(item, index)" class="group-sub">
+        <text class="group-sub-label">{{ orderGroupLabel(item) }}</text>
+        <text class="group-sub-text">{{ orderGroupHead(item, index) }}</text>
+        <text v-if="releaseTimeText(item)" class="group-sub-time">{{ releaseTimeText(item) }}</text>
+      </view>
+      <view class="card" @tap="onCardTap(item)">
       <view class="card-top">
+        <text class="card-batch">{{ cardInstructionNo(item) }}</text>
         <view class="title-row">
           <text class="title">{{ cardTitle(item) }}</text>
-          <StatusTag :text="statusText(item.status)" />
+          <StatusTag :text="statusText(item)" />
         </view>
-        <text class="sub">批次指令 {{ item.batchNo }}</text>
+        <text v-if="productLine(item)" class="sub">{{ productLine(item) }}</text>
         <view v-if="item.status === 'running'" class="facts">
           <text class="fact">{{ placeText(item) }}</text>
-          <text class="fact">数量 {{ qtyText(item) }}</text>
-          <text v-if="item.formulaName" class="fact">{{ item.formulaName }}</text>
+          <text class="fact">{{ item.instructionMode === 'light' ? lightPlanText(item) : `数量 ${qtyText(item)}` }}</text>
           <text v-if="startedText(item)" class="fact">开工 {{ startedText(item) }}</text>
         </view>
         <text v-else class="meta">{{ cardMeta(item) }}</text>
@@ -111,6 +117,7 @@
         </button>
       </view>
     </view>
+    </template>
 
     <view v-if="sheet" class="sheet-mask" @tap="closeSheet">
       <view class="sheet-panel" @tap.stop>
@@ -132,17 +139,19 @@
 import { ref, computed } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import StatusTag from '@/components/StatusTag.vue'
-import { firstOpenStep, isBatchStepSequential, listOrders } from '@/store/batchOrderStore'
+import { isBatchStepSequential, listAllOrders, listOrders } from '@/store/batchOrderStore'
+import { routeMainLocked } from '@/utils/routeInstruction'
 import {
   ORDER_STATUS_LABEL,
   currentStep,
   gateLabel,
   isStepConfirmed,
+  isStepSequenceOpen,
   listCardHint,
   prevStepWeakHint,
   todayStamp,
 } from '@/utils/batchExecution'
-import { actionableStepsForUser, canOperateStep, stepPositionNames } from '@/utils/batchVisibility'
+import { canOperateStep, canSeeAllOrders, stepPositionNames } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 
 const keyword = ref('')
@@ -164,30 +173,62 @@ const timeOptions = [
   { value: '15d', label: '近十五天' },
 ]
 
-/** 现场列表不展示待下发：下发留在 Web */
-const fieldOrders = computed(() =>
-  orders.value.filter((row) => row.status !== 'pending_release'),
-)
+/**
+ * 现场列表：一道工序一张卡。
+ * 时序关：本岗各道都出卡；时序开：只出已轮到的工序。
+ */
+const fieldOrders = computed(() => {
+  const sequential = isBatchStepSequential()
+  const seeAll = canSeeAllOrders(user.value)
+  const cards = []
+  orders.value
+    .filter((row) => row.status !== 'pending_release' && row.instructionRole !== 'route')
+    .forEach((order) => {
+      if (order.instructionMode === 'light') {
+        cards.push({ ...order, cardKey: order.id, listStep: null })
+        return
+      }
+      const steps = (order.steps || []).filter((step) => step.enabledOnOrder !== false)
+      if (!steps.length) {
+        cards.push({ ...order, cardKey: order.id, listStep: null })
+        return
+      }
+      steps.forEach((step) => {
+        if (!seeAll && !canOperateStep(step, user.value)) return
+        if (
+          order.status === 'running' &&
+          sequential &&
+          !isStepSequenceOpen(order, step, true)
+        ) {
+          return
+        }
+        cards.push({
+          ...order,
+          cardKey: `${order.id}#${step.stepNo}`,
+          listStep: step,
+        })
+      })
+    })
+  return cards
+})
 
 function inExecutionQueue(row) {
   if (row.status !== 'running') return false
-  return (
-    actionableStepsForUser(row, user.value, isStepConfirmed, {
-      sequential: isBatchStepSequential(),
-    }).length > 0
-  )
+  if (routeMainLocked(listAllOrders(), row)) return false
+  if (row.instructionMode === 'light') return true
+  const step = row.listStep
+  if (!step) return false
+  if (isStepConfirmed(row, step.stepNo)) return false
+  if (!canOperateStep(step, user.value) && !canSeeAllOrders(user.value)) return false
+  return isStepSequenceOpen(row, step, isBatchStepSequential())
 }
 
 function handedOff(row) {
   if (row.status !== 'running' || inExecutionQueue(row)) return false
-  return myConfirmedSteps(row).length > 0
-}
-
-function myConfirmedSteps(item) {
-  return (item.confirmedSteps || []).filter((row) => {
-    const step = (item.steps || []).find((candidate) => candidate.stepNo === row.stepNo)
-    return step && canOperateStep(step, user.value)
-  })
+  const step = row.listStep
+  if (!step) return false
+  if (!isStepConfirmed(row, step.stepNo)) return false
+  return canOperateStep(step, user.value) || canSeeAllOrders(user.value)
 }
 
 const tabs = computed(() => {
@@ -243,7 +284,18 @@ const list = computed(() => {
     if (centerFilter.value && row.workCenter !== centerFilter.value) return false
     if (!matchCreatedAt(row)) return false
     if (!text) return true
-    return [row.batchNo, row.productName, row.productCode, row.sourceLabel]
+    const step = row.listStep
+    return [
+      row.batchNo,
+      row.routeBatchNo,
+      row.productName,
+      row.productCode,
+      row.sourceLabel,
+      row.formulaName,
+      step?.name,
+      step ? `${step.stepNo}.${step.name || ''}` : '',
+      mainBatchNo(row),
+    ]
       .join(' ')
       .includes(text)
   })
@@ -251,8 +303,12 @@ const list = computed(() => {
     .slice()
     .sort(
       (a, b) =>
-        sortScore(b) - sortScore(a) ||
-        String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
+        String(routeGroupKey(a)).localeCompare(String(routeGroupKey(b))) ||
+        (Number(a.formulaSeq) || 0) - (Number(b.formulaSeq) || 0) ||
+        (Number(a.campaignSeq) || 1) - (Number(b.campaignSeq) || 1) ||
+        String(a.batchNo || '').localeCompare(String(b.batchNo || '')) ||
+        (Number(a.listStep?.stepNo) || 0) - (Number(b.listStep?.stepNo) || 0) ||
+        sortScore(b) - sortScore(a),
     )
 })
 
@@ -342,18 +398,112 @@ onPullDownRefresh(() => {
   uni.stopPullDownRefresh()
 })
 
-function statusText(status) {
-  return ORDER_STATUS_LABEL[status] || status
+function statusText(item) {
+  return ORDER_STATUS_LABEL[item.status] || item.status
+}
+
+function routeGroupKey(item) {
+  if (item.routeInstructionId) return `route:${item.routeInstructionId}`
+  if (item.instructionRole === 'charge') return `charge:${item.id}`
+  return `order:${item.id}`
+}
+
+function chargeGroupKey(item) {
+  return `${routeGroupKey(item)}|${item.id}`
+}
+
+function mainBatchNo(item) {
+  if (item.routeBatchNo) return item.routeBatchNo
+  if (item.routeInstructionId) {
+    const main = listAllOrders().find((row) => row.id === item.routeInstructionId)
+    return main?.batchNo || item.routeInstructionId
+  }
+  return ''
+}
+
+function formatReleaseTime(raw) {
+  const text = String(raw || '').trim()
+  if (!text) return ''
+  return text.slice(0, 16)
+}
+
+/** 下发时间：优先 releasedAt，否则用创建时间 */
+function releaseTimeOf(order) {
+  if (!order) return ''
+  return formatReleaseTime(order.releasedAt || order.createdAt)
+}
+
+function releaseTimeText(item) {
+  return releaseTimeOf(item)
+}
+
+function mainReleaseTime(item) {
+  if (!item.routeInstructionId) return ''
+  const main = listAllOrders().find((row) => row.id === item.routeInstructionId)
+  return releaseTimeOf(main || item)
+}
+
+/** 卡片外：主令号（仅多配方） */
+function mainGroupHead(item, index) {
+  const mainNo = mainBatchNo(item)
+  if (!mainNo || item.instructionRole !== 'charge') return ''
+  if (index > 0 && routeGroupKey(list.value[index - 1]) === routeGroupKey(item)) return ''
+  return mainNo
+}
+
+function orderGroupLabel(item) {
+  if (item.instructionRole === 'charge') return '子指令'
+  if (item.instructionMode === 'light') return '轻量指令'
+  return '指令'
+}
+
+/**
+ * 卡片外分组辅文：多配方只带配方/槽次（指令号改到卡片上，且只展示子指令号）。
+ * 单配方不在卡片外重复指令号。
+ */
+function orderGroupHead(item, index) {
+  if (index > 0 && chargeGroupKey(list.value[index - 1]) === chargeGroupKey(item)) return ''
+  if (item.instructionRole === 'charge' && item.formulaName) {
+    return `${item.formulaName} · 第 ${item.campaignSeq || 1} 槽`
+  }
+  return ''
+}
+
+/** 卡片上的指令号：有主令时只展示子指令号，不展示主令号 */
+function cardInstructionNo(item) {
+  return item.batchNo || item.id || '—'
+}
+
+function productLine(item) {
+  if (!item.productName) return ''
+  if (item.productCode) return `${item.productName} · ${item.productCode}`
+  return item.productName
 }
 
 function cardTitle(item) {
-  if (item.productCode) return `${item.productName} · ${item.productCode}`
-  return item.productName || item.batchNo
+  const step = item.listStep
+  if (step?.name) return `${step.stepNo}. ${step.name}`
+  if (item.instructionMode === 'light') return '投料 / 产出'
+  return productLine(item) || item.batchNo || '—'
 }
 
 function qtyText(item) {
-  if (!item.qtyConfirmed || item.qty == null) return '待确认'
+  if (!item.qtyConfirmed || item.qty == null) return '缺下达数量'
   return `${item.qty} ${item.unit}`
+}
+
+function lightPlanText(item) {
+  const name = { feed: '投料', output: '产出', batch: '批次' }[item.planQtyBasis]
+  if (!name) return '—'
+  const raw =
+    item.planQtyBasis === 'feed'
+      ? item.plannedFeedQty
+      : item.planQtyBasis === 'output'
+        ? item.plannedOutputQty
+        : item.batchQty ?? item.qty
+  const n = Number(raw)
+  if (!(n > 0)) return '—'
+  return `${name} ${n}${item.unit ? ` ${item.unit}` : ''}`
 }
 
 function placeText(item) {
@@ -365,18 +515,16 @@ function startedText(item) {
 }
 
 function handedHint(item) {
-  const names = myConfirmedSteps(item)
-    .map((row) => row.name)
-    .filter(Boolean)
+  const step = resolveStep(item)
   const current = currentStep(item)
-  const mine = names.length ? `本岗已确认 ${names.join('、')}` : '本岗已确认'
+  const mine = step?.name ? `本岗已确认「${step.name}」` : '本岗已确认'
   return current ? `${mine} · 当前在「${current.name}」` : mine
 }
 function cardMeta(item) {
   const created = String(item.createdAt || '').slice(0, 16) || '—'
   const parts = [
     `创建: ${created}`,
-    `数量: ${qtyText(item)}`,
+    item.instructionMode === 'light' ? lightPlanText(item) : `数量: ${qtyText(item)}`,
     item.workCenter ? `工作中心: ${item.workCenter}` : '',
     item.tankName ? `反应槽: ${item.tankName}` : '',
   ].filter(Boolean)
@@ -384,12 +532,13 @@ function cardMeta(item) {
 }
 
 function resolveStep(item) {
+  if (item.listStep) return item.listStep
   if (item.status === 'done') {
     const steps = item.steps || []
     return steps[steps.length - 1] || null
   }
   if (item.status === 'pending_release') return item.steps?.[0] || null
-  return firstOpenStep(item, user.value) || currentStep(item)
+  return currentStep(item)
 }
 
 function displayStepNo(item) {
@@ -398,10 +547,13 @@ function displayStepNo(item) {
 }
 
 function displayStepName(item) {
-  if (item.status === 'done') return '已完成'
+  if (item.instructionMode === 'light') return '投料 / 产出'
   if (item.status === 'pending_release') return '待 Web 下发'
   const step = resolveStep(item)
-  if (!step) return '—'
+  if (!step) return item.status === 'done' ? '已完成' : '—'
+  if (item.status === 'done' || (item.listStep && isStepConfirmed(item, item.listStep.stepNo))) {
+    return `${step.name || '—'} · 已确认`
+  }
   return step.name || '—'
 }
 
@@ -446,6 +598,10 @@ function processMeta(item) {
 }
 
 function onCardTap(item) {
+  if (item.instructionMode === 'light') {
+    goDetail(item)
+    return
+  }
   if (inExecutionQueue(item)) {
     goExecute(item)
     return
@@ -457,9 +613,9 @@ function goDetail(item) {
   uni.navigateTo({ url: `/pages/batch-order/detail?id=${item.id}` })
 }
 
-/** 进本岗可执行工序本体（投料 / 化验 / 确认），不是整单详情 */
+/** 直接进这张卡对应的工序 */
 function goExecute(item) {
-  const step = firstOpenStep(item, user.value) || currentStep(item)
+  const step = item.listStep || resolveStep(item)
   if (!step) {
     goDetail(item)
     return
@@ -624,6 +780,68 @@ function goExecute(item) {
   color: $text-secondary;
 }
 
+.group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12rpx;
+  margin: 16rpx 0 8rpx;
+  padding: 12rpx 16rpx;
+  background: $primary-light;
+  border-radius: 12rpx;
+}
+
+.group-head-label {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: $primary;
+  line-height: 1.4;
+}
+
+.group-head-text {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: $primary;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.group-head-time,
+.group-sub-time {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  font-weight: 500;
+  color: $primary;
+  opacity: 0.85;
+  line-height: 1.4;
+}
+
+.group-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12rpx;
+  margin: 0 0 12rpx;
+  padding: 8rpx 16rpx 4rpx;
+}
+
+.group-sub-label {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: $primary;
+  line-height: 1.4;
+}
+
+.group-sub-text {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: $primary;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
 .card {
   background: $bg-card;
   border-radius: 28rpx;
@@ -634,6 +852,16 @@ function goExecute(item) {
 
 .card-top {
   padding-bottom: 4rpx;
+}
+
+.card-batch {
+  display: block;
+  margin-bottom: 10rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: $primary;
+  line-height: 1.4;
+  word-break: break-all;
 }
 
 .title-row {

@@ -95,14 +95,15 @@ export function outputDownstreamRemainQty(outputRow = {}) {
   return round3(Math.max(0, (Number(outputRow.qty) || 0) - outputDownstreamAllocatedQty(outputRow)))
 }
 
-export function planDownstreamCharges(availableQty, baseBatchQty, unit = 'kg') {
+/** 按「可交接量 ÷ 每槽交接投料」开槽。base 是交接料每槽用量，不是下游主产品基准批量。 */
+export function planDownstreamCharges(availableQty, feedPerCharge, unit = '') {
   const available = round3(availableQty)
-  const base = round3(baseBatchQty)
-  const unitText = unit || 'kg'
+  const base = round3(feedPerCharge)
+  const unitText = unit || ''
   if (!(base > 0)) {
     return {
       ok: false,
-      message: '下游配方未设置基准批量，不能开下游',
+      message: '下游配方未配置该交接料的每槽投料量，不能开下游',
       slots: 0,
       base,
       available,
@@ -114,7 +115,7 @@ export function planDownstreamCharges(availableQty, baseBatchQty, unit = 'kg') {
   if (slots < 1) {
     return {
       ok: false,
-      message: `可开 ${available} ${unitText}，不足下游一槽基准批量 ${base} ${unitText}，先留在储罐`,
+      message: `可开 ${available} ${unitText}，不足下游一槽投料 ${base} ${unitText}，先留在储罐`,
       slots: 0,
       base,
       available,
@@ -132,6 +133,13 @@ export function planDownstreamCharges(availableQty, baseBatchQty, unit = 'kg') {
     take,
     remainder: round3(available - take),
   }
+}
+
+/** 下游配方中某一物料的每槽投料量（交接开槽用）。 */
+export function feedPerChargeOf(formula, itemId) {
+  const line = (formula?.feedLines || []).find((row) => String(row.itemId) === String(itemId))
+  const qty = Number(line?.baseQty)
+  return qty > 0 ? qty : 0
 }
 
 export function allocateDownstreamCharges(outputs, base, slots) {
@@ -239,15 +247,26 @@ export function outputAssaySpawnBlock(order, output, getTask) {
 }
 
 export function downstreamFormulaChoices(row = {}) {
+  const handoffItemId = String(row?.itemId || '').trim()
   return listDownstreamFormulaIds(row)
     .map((id) => getDownstreamFormula(id))
     .filter(Boolean)
-    .map((formula) => ({
-      id: formula.id,
-      label: `${formula.formulaNo || ''} ${formula.name || ''}`.trim(),
-      baseBatchQty: formula.baseBatchQty,
-      unit: formula.unit || 'kg',
-    }))
+    .map((formula) => {
+      const feedPer = handoffItemId ? feedPerChargeOf(formula, handoffItemId) : 0
+      const handoffLine = (formula.feedLines || []).find(
+        (line) => String(line.itemId) === handoffItemId,
+      )
+      return {
+        id: formula.id,
+        label: `${formula.formulaNo || ''} ${formula.name || ''}`.trim(),
+        baseBatchQty: formula.baseBatchQty,
+        unit: formula.unit || '',
+        mainUnit: formula.unit || '',
+        feedPerCharge: feedPer,
+        handoffUnit: handoffLine?.unit || row?.unit || '',
+        itemId: formula.itemId || '',
+      }
+    })
 }
 
 function nextBatchNo(state) {
@@ -300,7 +319,7 @@ function applySpawnDisposition(state, output, decideDisposition, decideLocationI
 }
 
 /**
- * 多笔同物料产出按下游基准批量开槽。够几槽开几张，不够一槽的留在储罐。
+ * 多笔同物料产出开下游：按交接料每槽投料开槽；子令数量用下游主产品基准批量。
  */
 export function createBranchOrderFromOutputs(
   state,
@@ -346,10 +365,19 @@ export function createBranchOrderFromOutputs(
   if (!formulaIds.includes(pickId)) throw new Error('所选配方不在产出的下游配置交集中')
   const formula = getDownstreamFormula(pickId)
   if (!formula || formula.status !== 'active') throw new Error('下游配方不存在或未生效')
-  const unit = outputs[0].unit || formula.unit || parent.unit || 'kg'
+  const handoffUnit = outputs[0].unit || ''
+  const feedPerCharge = feedPerChargeOf(formula, itemId)
+  if (!(feedPerCharge > 0)) {
+    throw new Error(
+      `下游配方未配置物料「${outputs[0].itemName || itemId}」的投料行，无法按交接量开槽`,
+    )
+  }
   const available = round3(outputs.reduce((sum, row) => sum + outputDownstreamRemainQty(row), 0))
-  const plan = planDownstreamCharges(available, formula.baseBatchQty, unit)
+  const plan = planDownstreamCharges(available, feedPerCharge, handoffUnit)
   if (!plan.ok) throw new Error(plan.message)
+  const chargeQty = Number(formula.baseBatchQty) || 0
+  if (!(chargeQty > 0)) throw new Error('下游配方未设置基准批量，不能开下游')
+  const mainUnit = formula.unit || ''
   const charges = allocateDownstreamCharges(outputs, plan.base, plan.slots)
   const created = charges.map((slices, index) => {
     const preferredBatches = []
@@ -382,7 +410,7 @@ export function createBranchOrderFromOutputs(
         stepNo: 1,
         itemId,
         itemName: outputs[0].itemName,
-        unit,
+        unit: handoffUnit,
         calcMode: 'qty',
         baseQty: plan.base,
         preferredBatchId: firstBatch.batchId || '',
@@ -397,8 +425,9 @@ export function createBranchOrderFromOutputs(
       sizing: 'full',
       productName: formula.productName,
       productCode: formula.productCode,
-      unit,
-      qty: plan.base,
+      itemId: formula.itemId || '',
+      unit: mainUnit,
+      qty: chargeQty,
       qtyConfirmed: true,
       baseBatchQty: formula.baseBatchQty,
       workCenter: parent.workCenter || formula.workCenter || '',
@@ -450,7 +479,9 @@ export function createBranchOrderFromOutputs(
     base: plan.base,
     available,
     remainder: plan.remainder,
-    unit,
+    unit: handoffUnit,
+    chargeQty,
+    mainUnit,
   }
 }
 

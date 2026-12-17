@@ -131,7 +131,7 @@ function statusText(value) {
 }
 
 function qtyText(order) {
-  if (!order.qtyConfirmed || order.qty == null) return '数量待确认'
+  if (!order.qtyConfirmed || order.qty == null) return '缺下达数量'
   return `${order.qty} ${order.unit || ''}`
 }
 

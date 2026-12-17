@@ -7,6 +7,7 @@ export const DOWNSTREAM_FORMULAS = [
     name: '氟渣洗涤（支线）',
     version: 'V1.0',
     status: 'active',
+    itemId: 'pi-f-slag-wash',
     productName: '洗涤氟渣',
     productCode: 'F-SLAG-WASH',
     unit: 'kg',

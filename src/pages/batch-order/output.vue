@@ -78,14 +78,16 @@
       </view>
       <text v-if="hasCompletedAssay(output) && !draftOf(output).startAssay" class="hint">已有完成检单，可不发起</text>
 
-      <text class="field-label">可否开下游</text>
-      <text class="hint">{{ spawnOf(output).preview }}。登记只过账，开下游在下方已登记明细里做，可多笔合批。</text>
+      <template v-if="!order.productionRouteId">
+        <text class="field-label">可否开下游</text>
+        <text class="hint">{{ spawnOf(output).preview }}。登记只过账，开下游在下方已登记明细里做，可多笔合批。</text>
+      </template>
     </view>
 
     <view v-if="postedRows.length" class="card">
       <view class="section-row">
         <text class="section">本步已登记</text>
-        <text v-if="selectedRows.length" class="section-link" @tap="openSpawn(selectedRows)">
+        <text v-if="!order.productionRouteId && selectedRows.length" class="section-link" @tap="openSpawn(selectedRows)">
           {{ selectedRows.length > 1 ? `合并开下游 (${selectedRows.length})` : '开下游' }}
         </text>
       </view>
@@ -98,10 +100,10 @@
             <text class="assay-title">{{ row.batchNo }} · {{ row.qty }} {{ row.unit || '' }}</text>
             <text class="hint">{{ wayText(row) }}</text>
             <text v-if="row.branchBatchNo" class="hint">下游 {{ row.branchBatchNo }}</text>
-            <text v-else-if="row.reason" class="hint">{{ row.reason }}</text>
+            <text v-else-if="row.reason && !order.productionRouteId" class="hint">{{ row.reason }}</text>
           </view>
         </view>
-        <text v-if="row.canSpawn" class="section-link" @tap="openSpawn([row])">开下游</text>
+        <text v-if="!order.productionRouteId && row.canSpawn" class="section-link" @tap="openSpawn([row])">开下游</text>
       </view>
     </view>
 

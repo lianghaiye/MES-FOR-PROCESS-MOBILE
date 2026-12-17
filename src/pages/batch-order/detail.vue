@@ -1,5 +1,58 @@
 <template>
-  <view v-if="order" class="page">
+  <view v-if="order && isLight" class="page">
+    <view class="card">
+      <view class="card-head">
+        <text class="no">{{ order.batchNo }}</text>
+        <StatusTag :text="statusText" />
+      </view>
+      <view class="row"><text class="label">类型</text><text class="val">{{ lightTypeText }}</text></view>
+      <view class="row"><text class="label">产品</text><text class="val">{{ order.productName }}</text></view>
+      <view class="row"><text class="label">{{ lightPlanLabel }}</text><text class="val">{{ lightPlanValue }}</text></view>
+      <view class="row"><text class="label">工作中心</text><text class="val">{{ order.workCenter || '—' }}</text></view>
+      <view v-if="order.lightType === 'toll'" class="row"><text class="label">客户</text><text class="val">{{ order.customerName || '—' }}</text></view>
+      <view v-if="order.lightType === 'toll'" class="row"><text class="label">销售订单</text><text class="val">{{ order.salesOrderNo || '—' }}</text></view>
+      <view class="row"><text class="label">实投</text><text class="val">{{ lightFeedQty }}</text></view>
+      <view class="row"><text class="label">实产</text><text class="val">{{ lightOutputQty }}</text></view>
+      <view class="row"><text class="label">备注</text><text class="val">{{ order.remark || '—' }}</text></view>
+    </view>
+    <view v-if="order.status !== 'running'" class="banner">下发、完成、作废留在 Web。</view>
+    <view v-else class="card">
+      <text class="section">投料</text>
+      <text class="hint">按线下工艺卡生产。这里只记实投。</text>
+      <view v-if="order.lightType === 'toll'" class="section-row">
+        <text class="link" @tap="lightScope = 'customer'">客供批次</text>
+        <text class="link" @tap="lightScope = 'plant'">本厂辅料</text>
+      </view>
+      <picker :range="lightBatchLabels" @change="onLightBatch">
+        <view class="input">{{ lightBatchLabel }}</view>
+      </picker>
+      <input v-model="lightFeedInput" class="input" type="digit" placeholder="实投量" />
+      <button class="btn" @tap="submitLightFeed">投料</button>
+      <text class="section">产出</text>
+      <picker :range="lightLocationLabels" @change="onLightLocation">
+        <view class="input">{{ lightLocationLabel }}</view>
+      </picker>
+      <input v-model="lightOutputInput" class="input" type="digit" placeholder="实产" />
+      <button class="btn" @tap="submitLightOutput">登记产出</button>
+    </view>
+    <view class="card">
+      <text class="section">投料流水</text>
+      <text v-if="!lightFeeds.length" class="hint">暂无投料</text>
+      <view v-for="row in lightFeeds" :key="row.id" class="feed-item">
+        <text class="feed-main">{{ row.itemName }} {{ row.actualQty || row.qty }} {{ row.unit }}</text>
+        <text class="hint">{{ row.batchNo }} · {{ row.at }}</text>
+      </view>
+    </view>
+    <view class="card">
+      <text class="section">产出</text>
+      <text v-if="!lightOutputs.length" class="hint">暂无产出</text>
+      <view v-for="row in lightOutputs" :key="row.id || row.batchNo" class="feed-item">
+        <text class="feed-main">{{ row.itemName }} {{ row.qty }} {{ row.unit }}</text>
+        <text class="hint">{{ row.batchNo }} · {{ row.locationName || '—' }} · 待 Web 入库确认</text>
+      </view>
+    </view>
+  </view>
+  <view v-else-if="order" class="page">
     <view class="card">
       <view class="card-head">
         <text class="no">{{ order.batchNo }}</text>
@@ -12,16 +65,57 @@
       <view v-if="order.tankName" class="row"><text class="label">反应槽</text><text class="val">{{ order.tankName }}</text></view>
       <view v-if="order.feedPlanText" class="row"><text class="label">投料计划</text><text class="val">{{ order.feedPlanText }}</text></view>
       <view class="row"><text class="label">来源</text><text class="val">{{ order.sourceLabel || '—' }}</text></view>
-      <view v-if="order.parentOrderId" class="row">
+      <view v-if="order.formulaName" class="row">
+        <text class="label">配方</text>
+        <text class="val">{{ order.formulaName }} · 第 {{ order.campaignSeq || 1 }} 槽</text>
+      </view>
+      <view v-if="order.routeInstructionId" class="row">
+        <text class="label">所属主令</text>
+        <text class="val link" @tap="openDownstream(order.routeInstructionId)">{{ order.routeBatchNo || '查看' }}</text>
+      </view>
+      <view v-if="order.parentOrderId && !order.routeInstructionId" class="row">
         <text class="label">上游指令</text>
         <text class="val link" @tap="openDownstream(order.parentOrderId)">{{ order.parentBatchNo || '查看' }}</text>
       </view>
     </view>
 
+    <view v-if="isRouteMain" class="card">
+      <text class="section">配方</text>
+      <view class="section-row">
+        <text
+          v-for="item in routeFormulas"
+          :key="item.stageId"
+          class="link"
+          @tap="pickStage(item.stageId)"
+        >
+          {{ item.formulaName }}{{ selectedStageId === item.stageId ? ' · 当前' : '' }}
+        </text>
+      </view>
+      <text class="section">槽次</text>
+      <view
+        v-for="item in routeCharges"
+        :key="item.id"
+        class="step"
+        @tap="selectedChargeId = item.id"
+      >
+        <view class="step-head">
+          <text class="step-name">{{ item.batchNo }}{{ selectedChargeId === item.id ? ' · 当前' : '' }}</text>
+          <text class="step-state">{{ chargeState(item) }}</text>
+        </view>
+        <text class="step-meta">第 {{ item.campaignSeq || 1 }} 槽</text>
+      </view>
+      <button class="btn" @tap="goCharge">去执行</button>
+      <button v-if="canAddCharge" class="btn" @tap="addCharge">再开一槽</button>
+      <button class="btn" @tap="goOverview">全路线总览</button>
+      <button v-if="canSeeAll && order.status === 'running'" class="btn" @tap="finishMain">完成主令</button>
+      <text v-if="order.status === 'done'" class="hint">主令已完成，各槽不能再投料、产出或确认。</text>
+      <text v-else-if="!canSeeAll" class="hint">完成主令请由班长或全权限账号操作。</text>
+    </view>
+
     <view v-if="order.status === 'pending_release'" class="banner">下发、作废留在 Web。下发后才能在这里执行。</view>
     <view v-if="denied" class="banner">本指令不在您的岗位/工作中心范围内。</view>
 
-    <view class="card">
+    <view v-if="!isRouteMain" class="card">
       <text class="section">投入产出</text>
       <view class="row"><text class="label">目标投料</text><text class="val">{{ balance.targetFeed }}</text></view>
       <view class="row"><text class="label">实投</text><text class="val">{{ balance.actualFeed }}</text></view>
@@ -32,7 +126,7 @@
       <text class="hint">产出投入比 = 主产实产 ÷ 同单位实投。得率差 = 主产实产 − 主产目标。没有主产时按本单单位的产出计算。</text>
     </view>
 
-    <view v-if="spawnedOrders.length || pendingSpawnRows.length" class="card">
+    <view v-if="!order.productionRouteId && (spawnedOrders.length || pendingSpawnRows.length)" class="card">
       <view class="section-row">
         <text class="section">下游指令</text>
         <text v-if="pendingSpawnRows.length" class="link" @tap="goSpawnPage">去开下游</text>
@@ -74,14 +168,7 @@
       @done="reload"
     />
 
-    <view v-if="canConfirmQty" class="card">
-      <text class="section">确认下达数量</text>
-      <text class="hint">罐容 {{ order.tankCapacity }} {{ order.tankUnit }}，运行上限 {{ order.tankOperating }} {{ order.tankUnit }}。未确认前，固定量和配比显示待确认。</text>
-      <input v-model="qtyInput" class="input" type="digit" placeholder="请输入本槽数量" />
-      <button class="btn" @tap="saveQty">确认数量</button>
-    </view>
-
-    <view class="card">
+    <view v-if="!isRouteMain" class="card">
       <text class="section">步骤</text>
       <view
         v-for="step in order.steps"
@@ -100,7 +187,7 @@
       </view>
     </view>
 
-    <view class="card">
+    <view v-if="!isRouteMain" class="card">
       <view class="section-row">
         <text class="section">投料流水</text>
         <text v-if="feedGroups.length" class="section-link" @tap="feedLogCollapsed = !feedLogCollapsed">
@@ -132,8 +219,8 @@
       </template>
     </view>
 
-    <view v-if="order.status === 'running' && !denied" class="card">
-      <text class="section">完成指令</text>
+    <view v-if="!isRouteMain && order.status === 'running' && !denied" class="card">
+      <text class="section">{{ order.routeInstructionId ? '完成子令' : '完成指令' }}</text>
       <text class="hint">{{ completeHint }}</text>
       <button
         v-if="canSeeAll"
@@ -141,7 +228,7 @@
         :disabled="completeHint !== '可以完成'"
         @tap="finish"
       >
-        完成指令
+        {{ order.routeInstructionId ? '完成子令' : '完成指令' }}
       </button>
     </view>
   </view>
@@ -153,7 +240,7 @@ import { ref, computed } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import StatusTag from '@/components/StatusTag.vue'
 import SpawnDownstreamSheet from '@/components/SpawnDownstreamSheet.vue'
-import { completeOrder, confirmChargeQty, getOrder, getVisibleOrder, outputSpawnView, postedSpawnState } from '@/store/batchOrderStore'
+import { addRouteCharge, completeOrder, completeRouteMain, firstOpenStep, getOrder, getVisibleOrder, lightExecutionChoices, listAllOrders, outputSpawnView, postLightFeed, postLightOutput, postedSpawnState } from '@/store/batchOrderStore'
 import { canMergeSpawnOutputs, intersectDownstreamFormulaIds, outputDownstreamRemainQty } from '@/utils/downstreamSpawn'
 import {
   ORDER_STATUS_LABEL,
@@ -169,22 +256,140 @@ import {
 import { isBatchStepSequential } from '@/store/batchOrderStore'
 import { canOperateStep, canSeeAllOrders, orderVisibleToUser, stepPositionNames } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
+import {
+  isRouteEntryStage,
+  isRouteMain as orderIsRouteMain,
+  listFormulaCharges,
+  listRouteFormulas,
+} from '@/utils/routeInstruction'
 
 const orderId = ref('')
 const order = ref(null)
 const denied = ref(false)
-const qtyInput = ref('')
 const user = ref(getUser())
 const feedLogCollapsed = ref(false)
 const selectedSpawnIds = ref([])
 const spawnOpen = ref(false)
 const spawnRecords = ref([])
+const selectedStageId = ref('')
+const selectedChargeId = ref('')
 
 const statusText = computed(() => ORDER_STATUS_LABEL[order.value?.status] || '')
+const isRouteMain = computed(() => orderIsRouteMain(order.value))
+const routeFormulas = computed(() =>
+  isRouteMain.value ? listRouteFormulas(listAllOrders(), order.value.id) : [],
+)
+const routeCharges = computed(() =>
+  isRouteMain.value ? listFormulaCharges(listAllOrders(), order.value.id, selectedStageId.value) : [],
+)
+const canAddCharge = computed(
+  () =>
+    isRouteMain.value &&
+    order.value?.status === 'running' &&
+    selectedStageId.value &&
+    !isRouteEntryStage(listAllOrders(), order.value, selectedStageId.value),
+)
+const isLight = computed(() => order.value?.instructionMode === 'light')
+const lightTypeText = computed(() => (order.value?.lightType === 'self' ? '自制' : '代工'))
+function planText(value) {
+  const n = Number(value)
+  if (!(n > 0)) return '—'
+  return `${n} ${order.value?.unit || ''}`.trim()
+}
+const lightPlanLabel = computed(() => {
+  if (order.value?.planQtyBasis === 'feed') return '计划投料量'
+  if (order.value?.planQtyBasis === 'output') return '计划产出量'
+  if (order.value?.planQtyBasis === 'batch') return '批次数量'
+  return '计划数量'
+})
+const lightPlanValue = computed(() => {
+  const row = order.value
+  if (!row?.planQtyBasis) return '—'
+  const raw =
+    row.planQtyBasis === 'feed'
+      ? row.plannedFeedQty
+      : row.planQtyBasis === 'output'
+        ? row.plannedOutputQty
+        : row.batchQty ?? row.qty
+  return planText(raw)
+})
+const lightScope = ref('customer')
+const lightBatchIndex = ref(0)
+const lightLocationIndex = ref(0)
+const lightFeedInput = ref('')
+const lightOutputInput = ref('')
+const lightChoices = computed(() => lightExecutionChoices(orderId.value, lightScope.value))
+const lightBatchLabels = computed(() =>
+  lightChoices.value.batches.map((row) => `${row.batchNo} ${row.itemName} 可扣${row.qty}${row.unit || ''}`),
+)
+const lightLocationLabels = computed(() => lightChoices.value.locations.map((row) => row.name))
+const lightBatchLabel = computed(() => lightBatchLabels.value[lightBatchIndex.value] || '请选择原料批次')
+const lightLocationLabel = computed(() => lightLocationLabels.value[lightLocationIndex.value] || '请选择仓库或料仓')
+const lightFeeds = computed(() => order.value?.feeds || [])
+const lightOutputs = computed(() => order.value?.outputsPosted || [])
+const lightFeedQty = computed(() => {
+  const rows = lightFeeds.value
+  if (!rows.length) return '—'
+  const qty = rows.reduce((sum, row) => sum + Number(row.actualQty || row.qty || 0), 0)
+  return `${qty} ${order.value?.unit || ''}`
+})
+const lightOutputQty = computed(() => {
+  const rows = lightOutputs.value
+  if (!rows.length) return '—'
+  const qty = rows.reduce((sum, row) => sum + Number(row.qty || 0), 0)
+  return `${qty} ${order.value?.unit || ''}`
+})
+function onLightBatch(event) {
+  lightBatchIndex.value = Number(event.detail.value) || 0
+}
+function onLightLocation(event) {
+  lightLocationIndex.value = Number(event.detail.value) || 0
+}
+function submitLightFeed() {
+  const batch = lightChoices.value.batches[lightBatchIndex.value]
+  if (!batch) {
+    uni.showToast({ title: '请选择原料批次', icon: 'none' })
+    return
+  }
+  try {
+    postLightFeed({
+      orderId: orderId.value,
+      batchId: batch.id,
+      actualQty: lightFeedInput.value,
+      allowPlantAux: lightScope.value === 'plant',
+      operator: user.value?.name || '',
+    })
+    lightFeedInput.value = ''
+    uni.showToast({ title: '已投料', icon: 'none' })
+    reload()
+  } catch (error) {
+    uni.showToast({ title: error?.message || '投料失败', icon: 'none' })
+  }
+}
+function submitLightOutput() {
+  const location = lightChoices.value.locations[lightLocationIndex.value]
+  if (!location) {
+    uni.showToast({ title: '请选择仓库或料仓', icon: 'none' })
+    return
+  }
+  try {
+    postLightOutput({
+      orderId: orderId.value,
+      qty: lightOutputInput.value,
+      locationId: location.id,
+      operator: user.value?.name || '',
+    })
+    lightOutputInput.value = ''
+    uni.showToast({ title: '已登记产出', icon: 'none' })
+    reload()
+  } catch (error) {
+    uni.showToast({ title: error?.message || '登记失败', icon: 'none' })
+  }
+}
 const qtyText = computed(() => {
   const row = order.value
   if (!row) return '—'
-  if (!row.qtyConfirmed || row.qty == null) return '待确认'
+  if (!row.qtyConfirmed || row.qty == null) return '缺下达数量'
   return `${row.qty} ${row.unit}`
 })
 function addQty(map, qty, unit) {
@@ -311,14 +516,6 @@ const feedGroups = computed(() => {
       rows: group.rows.map((row, index) => ({ ...row, seq: index + 1 })),
     }))
 })
-const canConfirmQty = computed(() => {
-  if (!order.value || denied.value) return false
-  if (!(order.value.status === 'running' && order.value.sizing === 'charge' && !order.value.qtyConfirmed)) {
-    return false
-  }
-  const first = order.value.steps?.[0]
-  return first ? canOperateStep(first, user.value) : canSeeAllOrders(user.value)
-})
 const canSeeAll = computed(() => canSeeAllOrders(user.value))
 const downstreamRows = computed(() =>
   (order.value?.outputsPosted || [])
@@ -391,14 +588,21 @@ onShow(() => {
   }
   user.value = getUser()
   const raw = getOrder(orderId.value)
-  denied.value = Boolean(
-    raw &&
-      !orderVisibleToUser(raw, user.value, {
-        sequential: isBatchStepSequential(),
-        isStepConfirmed,
-      }),
-  )
-  order.value = denied.value ? raw : getVisibleOrder(orderId.value, user.value) || raw
+  if (raw && orderIsRouteMain(raw)) {
+    const visible = getVisibleOrder(orderId.value, user.value)
+    denied.value = !visible
+    order.value = visible || raw
+  } else {
+    denied.value = Boolean(
+      raw &&
+        !orderVisibleToUser(raw, user.value, {
+          sequential: isBatchStepSequential(),
+          isStepConfirmed,
+        }),
+    )
+    order.value = denied.value ? raw : getVisibleOrder(orderId.value, user.value) || raw
+  }
+  syncRouteSelection()
 })
 
 function stepOperable(step) {
@@ -448,17 +652,6 @@ function openStep(step) {
   uni.navigateTo({ url: `/pages/batch-order/execute?id=${order.value.id}&stepNo=${step.stepNo}` })
 }
 
-function saveQty() {
-  try {
-    if (!canConfirmQty.value) throw new Error('本岗不可确认本槽数量')
-    const result = confirmChargeQty(orderId.value, qtyInput.value, getUser()?.displayName || '')
-    order.value = getOrder(orderId.value)
-    uni.showToast({ title: result.warning || '数量已确认', icon: 'none' })
-  } catch (error) {
-    uni.showToast({ title: error.message, icon: 'none' })
-  }
-}
-
 function openDownstream(id) {
   if (!id) return
   uni.navigateTo({ url: `/pages/batch-order/detail?id=${id}` })
@@ -471,6 +664,77 @@ function goSpawnPage() {
 function reload() {
   selectedSpawnIds.value = []
   order.value = getOrder(orderId.value)
+  syncRouteSelection()
+}
+
+function syncRouteSelection() {
+  if (!orderIsRouteMain(order.value)) return
+  const formulas = listRouteFormulas(listAllOrders(), order.value.id)
+  if (!formulas.some((row) => row.stageId === selectedStageId.value)) {
+    selectedStageId.value = formulas[0]?.stageId || ''
+  }
+  const charges = listFormulaCharges(listAllOrders(), order.value.id, selectedStageId.value)
+  if (!charges.some((row) => row.id === selectedChargeId.value)) {
+    selectedChargeId.value = charges[0]?.id || ''
+  }
+}
+
+function pickStage(stageId) {
+  selectedStageId.value = stageId
+  const first = listFormulaCharges(listAllOrders(), order.value?.id, stageId)[0]
+  selectedChargeId.value = first?.id || ''
+}
+
+function chargeState(item) {
+  if (item.status === 'done') return '完成'
+  const steps = (item.steps || []).filter((step) => step.enabledOnOrder !== false)
+  const confirmed = new Set((item.confirmedSteps || []).map((row) => Number(row.stepNo)))
+  if (steps.length && steps.every((step) => confirmed.has(Number(step.stepNo)))) return '已确认'
+  return '执行中'
+}
+
+function goCharge() {
+  const charge = routeCharges.value.find((row) => row.id === selectedChargeId.value) || routeCharges.value[0]
+  if (!charge) return
+  const step = firstOpenStep(charge, user.value)
+  if (!step) {
+    uni.navigateTo({ url: `/pages/batch-order/detail?id=${charge.id}` })
+    return
+  }
+  uni.navigateTo({ url: `/pages/batch-order/execute?id=${charge.id}&stepNo=${step.stepNo}` })
+}
+
+function addCharge() {
+  try {
+    const created = addRouteCharge(orderId.value, selectedStageId.value)
+    selectedChargeId.value = created.id
+    uni.showToast({ title: '已再开一槽', icon: 'none' })
+    reload()
+    selectedChargeId.value = created.id
+  } catch (error) {
+    uni.showToast({ title: error.message || '不能开槽', icon: 'none' })
+  }
+}
+
+function goOverview() {
+  uni.navigateTo({ url: `/pages/batch-order/overview?id=${orderId.value}` })
+}
+
+function finishMain() {
+  uni.showModal({
+    title: '完成主令',
+    content: '完成后各槽都不能再投料、产出或确认。',
+    success(res) {
+      if (!res.confirm) return
+      try {
+        completeRouteMain(orderId.value, getUser()?.displayName || '')
+        uni.showToast({ title: '主令已完成', icon: 'none' })
+        reload()
+      } catch (error) {
+        uni.showToast({ title: error.message || '不能完成', icon: 'none' })
+      }
+    },
+  })
 }
 
 function toggleSpawn(row) {
@@ -498,7 +762,7 @@ function finish() {
     if (!canSeeAllOrders(user.value)) throw new Error('本岗不可完成整张指令')
     completeOrder(orderId.value, getUser()?.displayName || '')
     order.value = getOrder(orderId.value)
-    uni.showToast({ title: '指令已完成', icon: 'success' })
+    uni.showToast({ title: getOrder(orderId.value)?.routeInstructionId ? '子令已完成' : '指令已完成', icon: 'success' })
   } catch (error) {
     uni.showToast({ title: error.message, icon: 'none' })
   }

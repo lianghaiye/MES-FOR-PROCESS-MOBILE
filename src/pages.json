@@ -31,6 +31,12 @@
       }
     },
     {
+      "path": "pages/batch-order/overview",
+      "style": {
+        "navigationBarTitleText": "全路线总览"
+      }
+    },
+    {
       "path": "pages/batch-order/execute",
       "style": {
         "navigationBarTitleText": "执行步骤"

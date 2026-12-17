@@ -1,4 +1,5 @@
 import { createBatchDemoSeed } from '@/mock/batchOrderSeed'
+import { LEGACY_ROUTE_DEMO_IDS } from '@/mock/webProductionRouteBatchSeed'
 import { fillStepEquipment } from '@/mock/stepEquipment'
 import {
   canAutoSpawnBranch,
@@ -21,6 +22,8 @@ import {
   applyInitiateAssay,
   applyPostFeed,
   applyPostFeedByLocation,
+  applyPostLightFeed,
+  applyPostLightOutput,
   applyPostOutput,
   applySaveParams,
   batchStatusLabel,
@@ -40,7 +43,16 @@ import {
   planFeedFifoAllocations,
   todayStamp,
 } from '@/utils/batchExecution'
-import { filterOrdersForUser, firstOperableOpenStep } from '@/utils/batchVisibility'
+import { canSeeAllOrders, filterOrdersForUser, firstOperableOpenStep, orderVisibleToUser } from '@/utils/batchVisibility'
+import {
+  chargeSegmentOpen,
+  isRouteCharge,
+  isRouteEntryStage,
+  isRouteMain,
+  listFormulaCharges,
+  listMainCharges,
+  tryCompleteRouteMain,
+} from '@/utils/routeInstruction'
 import { getUser } from '@/utils/auth'
 
 /** v7：回流料同样支持选批 / 库位 FEFO（两者皆可） */
@@ -57,13 +69,79 @@ function ensureDemoExtras() {
   if (!state) return
   const seed = createBatchDemoSeed()
   let changed = false
-  ;['bo-output-ready', 'bo-coproduct-ready'].forEach((id) => {
+  ;['bo-output-ready', 'bo-coproduct-ready', 'bo-light-toll'].forEach((id) => {
     if (!state.orders?.length || state.orders.some((row) => row.id === id)) return
     const order = seed.orders.find((row) => row.id === id)
     if (!order) return
     state.orders.unshift(order)
     changed = true
   })
+  const light = (state.orders || []).find((row) => row.id === 'bo-light-toll')
+  if (light && !['feed', 'output', 'batch'].includes(light.planQtyBasis)) {
+    light.planQtyBasis = 'output'
+    light.plannedOutputQty = light.qty || 200
+    light.plannedFeedQty = null
+    light.batchQty = null
+    light.qty = light.plannedOutputQty
+    changed = true
+  }
+  // 小程序不二次确认数量：已下发/已完成单应对齐 Web 下发结果
+  ;(state.orders || []).forEach((order) => {
+    if (!['running', 'completed'].includes(order.status)) return
+    if (order.qtyConfirmed && Number(order.qty) > 0) return
+    const fallback = Number(order.qty) > 0 ? Number(order.qty) : Number(order.baseBatchQty)
+    if (!(fallback > 0)) return
+    order.qty = fallback
+    order.qtyConfirmed = true
+    changed = true
+  })
+  const chargeDemo = (state.orders || []).find((row) => row.id === 'bo-charge-01')
+  if (chargeDemo && (!chargeDemo.qtyConfirmed || !(Number(chargeDemo.qty) > 0))) {
+    chargeDemo.qty = 5000
+    chargeDemo.qtyConfirmed = true
+    changed = true
+  }
+  // 清掉旧「净化到沉锂」演示，改挂 Web 两条生产路线
+  LEGACY_ROUTE_DEMO_IDS.forEach((id) => {
+    const index = (state.orders || []).findIndex((row) => row.id === id)
+    if (index < 0) return
+    state.orders.splice(index, 1)
+    changed = true
+  })
+  ;(state.batches || [])
+    .filter((row) => row.id === 'out-demo-route-brine' || row.sourceId === 'bo-route-charge-a')
+    .forEach((row) => {
+      const index = state.batches.findIndex((item) => item.id === row.id)
+      if (index < 0) return
+      state.batches.splice(index, 1)
+      changed = true
+    })
+  const routeOrders = (seed.orders || []).filter(
+    (row) =>
+      row.productionRouteId === 'pr-acid-leach' ||
+      row.productionRouteId === 'pr-lithium-precip',
+  )
+  routeOrders.forEach((order) => {
+    if (state.orders.some((row) => row.id === order.id)) return
+    state.orders.unshift(JSON.parse(JSON.stringify(order)))
+    changed = true
+  })
+  ;(seed.batches || [])
+    .filter(
+      (row) =>
+        row.productionRouteId === 'pr-acid-leach' ||
+        row.productionRouteId === 'pr-lithium-precip',
+    )
+    .forEach((row) => {
+      if (state.batches.some((item) => item.id === row.id)) return
+      state.batches.push({ ...row })
+      changed = true
+    })
+  const pigment = (seed.batches || []).find((row) => row.id === 'mb-toll-pigment')
+  if (pigment && !state.batches.some((row) => row.id === pigment.id)) {
+    state.batches.push({ ...pigment })
+    changed = true
+  }
   if (!Array.isArray(state.locations)) state.locations = []
   ;(seed.locations || []).forEach((loc) => {
     if (!state.locations.some((row) => row.id === loc.id)) {
@@ -187,7 +265,16 @@ export function isBatchStepSequential() {
 }
 
 export function listOrders(user = getUser()) {
-  return filterOrdersForUser(ensure().orders, user, visibilityOptions())
+  const all = ensure().orders
+  const sequential = isBatchStepSequential()
+  const plain = all.filter((row) => !isRouteCharge(row) && !isRouteMain(row))
+  const visible = filterOrdersForUser(plain, user, visibilityOptions())
+  const charges = all.filter(isRouteCharge).filter((charge) => {
+    if (charge.status === 'cancelled') return false
+    if (!chargeSegmentOpen(all, charge, sequential)) return false
+    return orderVisibleToUser(charge, user, visibilityOptions())
+  })
+  return [...charges, ...visible]
 }
 
 export function listAllOrders() {
@@ -202,6 +289,11 @@ export function getOrder(id) {
 export function getVisibleOrder(id, user = getUser()) {
   const order = getOrder(id)
   if (!order) return null
+  if (isRouteMain(order)) {
+    if (canSeeAllOrders(user)) return order
+    const charges = listMainCharges(ensure().orders, order.id)
+    return charges.some((row) => orderVisibleToUser(row, user, visibilityOptions())) ? order : null
+  }
   return filterOrdersForUser([order], user, visibilityOptions())[0] || null
 }
 
@@ -213,10 +305,12 @@ export function countRunningOrders(user = getUser()) {
   return listOrders(user).filter((row) => row.status === 'running').length
 }
 
-/** @param {'fresh'|'recycle'} [source] */
+/** @param {'fresh'|'recycle'|'hold_feed'} [source] */
 export function getFeedDeductMode(source = FEED_SOURCES.FRESH) {
   const data = ensure()
-  if (normalizeFeedSource(source) === FEED_SOURCES.RECYCLE) {
+  const normalized = normalizeFeedSource(source)
+  if (normalized === FEED_SOURCES.HOLD) return FEED_DEDUCT_MODES.BATCH_PICK
+  if (normalized === FEED_SOURCES.RECYCLE) {
     return normalizeFeedDeductMode(data.feedDeductModeRecycle)
   }
   return normalizeFeedDeductMode(data.feedDeductMode)
@@ -227,6 +321,26 @@ export function listSelectableBatches(itemId, options = {}) {
     ...options,
     source: normalizeFeedSource(options.source),
   })
+}
+
+/**
+ * 进投料页前选来源：有上游待投且无线边新料时默认上游产出（多配方交接）。
+ * 返回 null 表示三类来源都没有可投批。
+ */
+export function resolveFeedSourceForItem(order, itemId) {
+  const id = String(itemId || '').trim()
+  if (!id) return null
+  const routeId = String(order?.productionRouteId || '').trim()
+  const fresh = listSelectableBatches(id, { source: FEED_SOURCES.FRESH })
+  const recycle = listSelectableBatches(id, { source: FEED_SOURCES.RECYCLE })
+  const hold = routeId
+    ? listSelectableBatches(id, { source: FEED_SOURCES.HOLD, productionRouteId: routeId })
+    : []
+  if (hold.length && !fresh.length) return FEED_SOURCES.HOLD
+  if (fresh.length) return FEED_SOURCES.FRESH
+  if (hold.length) return FEED_SOURCES.HOLD
+  if (recycle.length) return FEED_SOURCES.RECYCLE
+  return null
 }
 
 export function listFeedPlaces() {
@@ -297,6 +411,7 @@ export function explainScan(batchNo, itemId, options = {}) {
   if (!batch) return { ok: false, message: '没有这个批次号' }
   const reason = feedBlockReason(batch, itemId, todayStamp(), {
     source: normalizeFeedSource(options.source),
+    productionRouteId: options.productionRouteId,
   })
   if (reason) return { ok: false, message: `${batch.batchNo}：${reason}`, batch }
   return { ok: true, batch }
@@ -352,6 +467,41 @@ export function completeAssay(orderId, stepNo, recordId, values, sampleLocation,
   return result
 }
 
+export function postLightFeed(input) {
+  const order = applyPostLightFeed(
+    ensure(),
+    { ...input, at: stamp() },
+    todayStamp(),
+  )
+  persist()
+  return order
+}
+
+export function postLightOutput(input) {
+  const order = applyPostLightOutput(ensure(), { ...input, at: stamp() })
+  persist()
+  return order
+}
+
+/** 轻量指令可选的原料批次和入库料仓。 */
+export function lightExecutionChoices(orderId, scope = 'customer') {
+  const state = ensure()
+  const order = (state.orders || []).find((row) => row.id === orderId)
+  const locations = (state.locations || []).filter((row) => row.kind !== 'tank')
+  const batches = (state.batches || []).filter((batch) => {
+    if (feedBlockReason(batch, '', todayStamp())) return false
+    const customer = Boolean(batch.customerSupply) || batch.supplyForm === '客供'
+    if (order?.lightType === 'self') return !customer
+    if (scope === 'plant') return !customer
+    if (!customer) return false
+    const batchCustomer = String(batch.customerName || '').trim()
+    const orderCustomer = String(order?.customerName || '').trim()
+    if (batchCustomer && orderCustomer && batchCustomer !== orderCustomer) return false
+    return true
+  })
+  return { batches, locations }
+}
+
 export function postFeed(input) {
   const order = applyPostFeed(
     ensure(),
@@ -375,7 +525,8 @@ export function postFeedByLocation(input) {
 
 export function confirmStep(orderId, stepNo, payload) {
   const input = typeof payload === 'string' ? { operator: payload } : payload || {}
-  const order = applyConfirmStep(ensure(), {
+  const state = ensure()
+  const order = applyConfirmStep(state, {
     orderId,
     stepNo,
     operator: input.operator || '',
@@ -384,6 +535,7 @@ export function confirmStep(orderId, stepNo, payload) {
     outputQty: input.outputQty,
     remark: input.remark || '',
   })
+  tryCompleteRouteMain(state.orders, order, stamp(), (row) => !completionErrors(row).length)
   persist()
   return order
 }
@@ -469,6 +621,7 @@ export function outputSpawnView(output, disposition) {
 
 export function postedSpawnState(order, posted) {
   const state = ensure()
+  if (order?.productionRouteId) return { canSpawn: false, reason: '多配方已按路线生成子令，不再另开下游' }
   if (order?.status !== 'running') return { canSpawn: false, reason: '执行中的指令才能开下游' }
   const blocked = spawnBlockedReason(posted, state)
   if (blocked) return { canSpawn: false, reason: blocked }
@@ -597,13 +750,60 @@ export function syncOutputAssayToBatch(task) {
 }
 
 export function completeOrder(orderId, operator) {
-  const order = applyCompleteOrder(ensure(), {
+  const state = ensure()
+  const order = applyCompleteOrder(state, {
     orderId,
     operator,
     at: stamp(),
   })
+  tryCompleteRouteMain(state.orders, order, stamp(), (row) => !completionErrors(row).length)
   persist()
   return order
+}
+
+export function completeRouteMain(mainId, operator) {
+  const state = ensure()
+  const main = (state.orders || []).find((row) => row.id === mainId)
+  if (!isRouteMain(main)) throw new Error('不是多配方主令')
+  if (main.status === 'done') throw new Error('主令已完成')
+  if (main.status !== 'running') throw new Error('只有执行中的主令可以完成')
+  main.status = 'done'
+  main.completedAt = stamp()
+  main.completedBy = operator || ''
+  persist()
+  return main
+}
+
+export function addRouteCharge(mainId, stageId) {
+  const state = ensure()
+  const main = (state.orders || []).find((row) => row.id === mainId)
+  if (!isRouteMain(main)) throw new Error('不是多配方主令')
+  if (main.status === 'done') throw new Error('主令已完成，不能再开槽')
+  const sample = listFormulaCharges(state.orders, mainId, stageId)[0]
+  if (!sample) throw new Error('找不到该配方')
+  if (isRouteEntryStage(state.orders, main, stageId)) throw new Error('入口段不能再开一槽')
+  const siblings = listFormulaCharges(state.orders, mainId, stageId)
+  const seq = Math.max(...siblings.map((row) => Number(row.campaignSeq) || 1)) + 1
+  const copy = JSON.parse(JSON.stringify(sample))
+  const id = `bo-route-${Date.now()}`
+  Object.assign(copy, {
+    id,
+    batchNo: `${main.batchNo}-S${seq}`,
+    campaignSeq: seq,
+    status: 'running',
+    feeds: [],
+    outputsPosted: [],
+    confirmedSteps: [],
+    paramActuals: [],
+    stepQcMap: {},
+    outputQcRecords: [],
+    completedAt: '',
+    completedBy: '',
+    createdAt: stamp(),
+  })
+  state.orders.unshift(copy)
+  persist()
+  return copy
 }
 
 export function orderCompletionErrors(orderId) {

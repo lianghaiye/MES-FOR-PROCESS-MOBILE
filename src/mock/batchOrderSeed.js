@@ -1,5 +1,9 @@
 /** 演示种子。日期相对 2026-11-18：近效期优先，过期批次不可投。 */
 
+import {
+  createWebProductionRouteBatchSeed,
+} from './webProductionRouteBatchSeed.js'
+
 /** 与 Web 一致：阶段挂过程化验方案（非独立取样点直录） */
 function fullSteps() {
   return [
@@ -501,6 +505,24 @@ export function createBatchDemoSeed() {
 
   const batches = [
     {
+      id: 'mb-toll-pigment',
+      batchNo: 'KG-TIO2-01',
+      itemId: 'tio2',
+      itemName: '钛白粉',
+      unit: 'kg',
+      status: 'released',
+      qty: 500,
+      customerSupply: true,
+      customerName: '华东涂料',
+      expiryControl: false,
+      expiryDate: '',
+      content: null,
+      inboundAt: '2026-12-14 08:00',
+      locationId: 'loc-wh-rm',
+      locationName: '原料仓',
+      sourceType: 'purchase',
+    },
+    {
       id: 'out-demo-fslag-1',
       batchNo: 'BO20261208001-WS-1',
       itemId: 'pi-f-slag',
@@ -790,6 +812,36 @@ export function createBatchDemoSeed() {
 
   const orders = [
     {
+      id: 'bo-light-toll',
+      batchNo: 'QZ20261215001',
+      instructionMode: 'light',
+      lightType: 'toll',
+      status: 'running',
+      sizing: 'full',
+      productName: '客户色浆',
+      productCode: 'OEM-COLOR',
+      itemId: 'oem-color',
+      unit: 'kg',
+      qty: 200,
+      planQtyBasis: 'output',
+      plannedFeedQty: null,
+      plannedOutputQty: 200,
+      batchQty: null,
+      qtyConfirmed: true,
+      workCenter: '反应车间',
+      customerName: '华东涂料',
+      salesOrderNo: 'SO-OEM-001',
+      sourceLabel: '代工',
+      remark: '纸质工艺卡 KG-2026-03',
+      formulaName: '',
+      steps: [],
+      feedLines: [],
+      feeds: [],
+      outputsPosted: [],
+      confirmedSteps: [],
+      createdAt: '2026-12-15 09:00',
+    },
+    {
       id: 'bo-full-01',
       batchNo: 'BO20261118001',
       status: 'running',
@@ -962,8 +1014,9 @@ export function createBatchDemoSeed() {
       productName: '浸出液',
       productCode: 'LEACH-LIQ',
       unit: 'L',
-      qty: null,
-      qtyConfirmed: false,
+      // 对齐 Web：下发时已填下达数量，小程序侧不再二次确认
+      qty: 5000,
+      qtyConfirmed: true,
       baseBatchQty: 1000,
       workCenter: '酸浸一线',
       tankName: '反应槽 A-01',
@@ -1261,6 +1314,9 @@ export function createBatchDemoSeed() {
     outputReadyOrder(),
     coproductReadyOrder(),
   ]
+  const routePack = createWebProductionRouteBatchSeed()
+  orders.push(...routePack.orders)
+  batches.push(...routePack.batches)
 
   return {
     orders,

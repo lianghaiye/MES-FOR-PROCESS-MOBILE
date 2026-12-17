@@ -74,6 +74,11 @@ export function actionableStepsForUser(order, user, isStepConfirmed, { sequentia
  */
 export function orderVisibleToUser(order, user, options = {}) {
   if (!order) return false
+  if (order.instructionMode === 'light') {
+    if (order.status === 'pending_release') return canSeeAllOrders(user)
+    if (canSeeAllOrders(user)) return true
+    return orderWorkCenterMatched(order, user)
+  }
   const sequential = Boolean(options.sequential)
   const isStepConfirmed = options.isStepConfirmed
   if (order.status === 'running') {

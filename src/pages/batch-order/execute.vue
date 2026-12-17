@@ -8,7 +8,7 @@
           <StatusTag :text="gateText" />
         </view>
       </view>
-      <text class="hint">{{ order.batchNo }} · {{ order.productName }} · {{ order.workCenter || '—' }}</text>
+      <text class="hint">{{ order.batchNo }} · {{ order.productName }}<text v-if="order.formulaName"> · {{ order.formulaName }} · 第 {{ order.campaignSeq || 1 }} 槽</text> · {{ order.workCenter || '—' }}</text>
       <text class="hint">执行岗位：{{ positionText }}</text>
       <text v-if="!operable && !confirmed" class="warn">非本岗阶段，仅可查看</text>
       <view v-if="confirmed" class="confirmed-banner">
@@ -72,7 +72,7 @@
           <view v-if="isFeedLogOpen(line.id)" class="feed-log-list">
             <view v-for="row in linePostings(line)" :key="row.id" class="feed-log-item">
               <text class="feed-log-main">#{{ row.seq }} {{ row.qtyText }} · {{ row.batchNo }}</text>
-              <text class="hint">
+              <text class="feed-log-meta">
                 {{ row.at }} · {{ row.sourceLabel }} · {{ row.deductLabel }}
                 <text v-if="row.locationText !== '—'"> · {{ row.locationText }}</text>
               </text>
@@ -81,7 +81,7 @@
                 <text class="assay-doc-link" @tap="saveFeedPatch(row)">保存</text>
                 <text class="patch-cancel" @tap="cancelContentPatch">取消</text>
               </view>
-              <text v-else class="hint">
+              <text v-else class="feed-log-meta">
                 含量 {{ row.contentText }}
                 <text v-if="row.operator"> · {{ row.operator }}</text>
                 <text v-if="canPatchFeed(row)" class="assay-doc-link" @tap="startFeedPatch(row)"> 补含量</text>
@@ -184,7 +184,7 @@
           <view v-if="isOutputLogOpen(output.id)" class="feed-log-list">
             <view v-for="(row, index) in outputPostings(output)" :key="row.batchId || index" class="feed-log-item">
               <text class="feed-log-main">#{{ index + 1 }} {{ row.qty }} {{ output.unit || '' }} · {{ row.batchNo }}</text>
-              <text class="hint">
+              <text class="feed-log-meta">
                 {{ row.at || '—' }} · {{ outputWayText(row) }}
                 <text v-if="row.locationName"> · {{ row.locationName }}</text>
               </text>
@@ -193,7 +193,7 @@
                 <text class="assay-doc-link" @tap="saveOutputPatch(row)">保存</text>
                 <text class="patch-cancel" @tap="cancelContentPatch">取消</text>
               </view>
-              <text v-else class="hint">
+              <text v-else class="feed-log-meta">
                 含量 {{ outputContentText(row) }}
                 <text v-if="row.operator"> · {{ row.operator }}</text>
                 <text v-if="row.branchBatchNo"> · 下游 {{ row.branchBatchNo }}</text>
@@ -204,7 +204,7 @@
         </view>
         <view v-if="operable && order.status === 'running'" class="actions">
           <button
-            v-if="output.downstreamSpawnEnabled && outputPostings(output).length"
+            v-if="!order.productionRouteId && output.downstreamSpawnEnabled && outputPostings(output).length"
             class="btn-sm"
             size="mini"
             @tap="goSpawn(output)"
@@ -289,7 +289,7 @@ import { ref, computed, reactive } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import StatusTag from '@/components/StatusTag.vue'
 import { statusColor } from '@/utils/nav'
-import { getOrder, getVisibleOrder, isBatchStepSequential, listSelectableBatches, patchFeedContent, patchOutputContent, postedSpawnState, removeUnplannedFeedLine } from '@/store/batchOrderStore'
+import { getOrder, getVisibleOrder, isBatchStepSequential, patchFeedContent, patchOutputContent, postedSpawnState, removeUnplannedFeedLine, resolveFeedSourceForItem } from '@/store/batchOrderStore'
 import { getQcById } from '@/utils/qcTaskBridge'
 import {
   ORDER_STATUS_LABEL,
@@ -495,6 +495,7 @@ function openDownstream(id) {
 }
 
 function downstreamHint(output) {
+  if (order.value?.productionRouteId) return ''
   const ids = output?.downstreamFormulaIds || []
   if (!output?.downstreamSpawnEnabled || !ids.length) return ''
   return '去向为废弃的不能开。其余在「开下游」里单笔或合并开。'
@@ -671,13 +672,18 @@ function goFeed(line) {
     uni.showToast({ title: error.message, icon: 'none' })
     return
   }
-  const batches = listSelectableBatches(line.itemId)
-  if (!batches.length) {
-    uni.showToast({ title: '没有可投的合格或让步接收批次', icon: 'none' })
+  const source = resolveFeedSourceForItem(order.value, line.itemId)
+  if (!source) {
+    uni.showToast({
+      title: order.value?.productionRouteId
+        ? '没有可投批次（线边新料 / 回流 / 上游产出）'
+        : '没有可投的合格、让步或回流批次',
+      icon: 'none',
+    })
     return
   }
   uni.navigateTo({
-    url: `/pages/batch-order/feed?id=${orderId.value}&stepNo=${stepNo.value}&lineId=${line.id}`,
+    url: `/pages/batch-order/feed?id=${orderId.value}&stepNo=${stepNo.value}&lineId=${line.id}&source=${source}`,
   })
 }
 
@@ -1100,6 +1106,14 @@ function goConfirmPage() {
   font-size: 26rpx;
   color: $text-primary;
   font-weight: 500;
+}
+
+.feed-log-meta {
+  display: block;
+  margin-top: 4rpx;
+  color: $text-secondary;
+  font-size: 20rpx;
+  line-height: 1.45;
 }
 
 .patch-row {

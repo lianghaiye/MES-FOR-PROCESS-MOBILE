@@ -38,6 +38,15 @@ export const PROCESS_MATERIALS = [
     warehouse: '原材料仓',
   },
   {
+    id: 'drier',
+    itemType: '物料',
+    code: 'RM-DRIER',
+    name: '催干剂',
+    spec: '钴锰复合',
+    unit: 'g',
+    warehouse: '原材料仓',
+  },
+  {
     id: 'li2co3',
     itemType: '产品',
     code: 'LI2CO3-BAT',
@@ -47,6 +56,12 @@ export const PROCESS_MATERIALS = [
     warehouse: '成品仓',
   },
 ]
+
+/** 物料主单位（与 Web itemUnit 同口径，缺省不写死 kg） */
+export function itemUnit(itemId) {
+  const row = PROCESS_MATERIALS.find((item) => item.id === itemId)
+  return row?.unit || ''
+}
 
 export function searchProcessMaterials(keyword = '') {
   const kw = String(keyword || '').trim().toLowerCase()
