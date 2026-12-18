@@ -3,6 +3,7 @@
  * 界面选 destinationKind，持久化仍写 equipmentId / locationId / holdStepNo。
  */
 import { deviceLabelById, getEquipment, listUsableDevices } from '@/mock/stepEquipment'
+import { getProcessById } from '@/mock/processConfig'
 import {
   createsOutputBatchDisposition,
   isStockOutputDisposition,
@@ -88,7 +89,25 @@ export function parseHoldStepOptionValue(value) {
   }
 }
 
+function stepsOfOrder(order) {
+  if (Array.isArray(order?.routeSnapshot) && order.routeSnapshot.length) return order.routeSnapshot
+  if (Array.isArray(order?.steps) && order.steps.length) return order.steps
+  return []
+}
+
+function holdProcessLabelOfStep(step) {
+  const pid = String(step?.processId || '').trim()
+  if (pid) {
+    const proc = getProcessById(pid)
+    if (proc?.name) return String(proc.name).trim()
+  }
+  const processName = String(step?.processName || '').trim()
+  if (processName) return processName
+  return String(step?.name || `步骤${step?.stepNo || ''}`).trim()
+}
+
 /**
+ * 回填工序选项：按工序去重（同一工序多阶段只出一条）。
  * @param {object} order
  * @param {object[]} [siblingOrders] 主令下各配方代表子令
  */
@@ -109,19 +128,47 @@ export function listOutputHoldStepOptions(order, siblingOrders = []) {
   const multi = sources.length > 1
   return sources.flatMap((src) => {
     const formulaName = String(src.formulaName || '').trim() || '配方'
-    const steps = src.steps || src.routeSnapshot || []
-    return steps.map((row) => {
-      const stepNo = Number(row.stepNo)
-      const stepText = `${stepNo} ${row.name || ''}`.trim()
-      return {
+    const seenProcess = new Set()
+    const opts = []
+    stepsOfOrder(src).forEach((step) => {
+      const stepNo = Number(step.stepNo)
+      if (!(stepNo > 0)) return
+      const processId = String(step.processId || '').trim()
+      const dedupeKey = processId || `step:${stepNo}`
+      if (seenProcess.has(dedupeKey)) return
+      seenProcess.add(dedupeKey)
+      const processLabel = holdProcessLabelOfStep(step)
+      opts.push({
         value: encodeHoldStepOptionValue(src.id, stepNo),
-        label: multi ? `${formulaName} · ${stepText}` : stepText,
+        label: multi ? `${formulaName} · ${processLabel}` : processLabel,
         orderId: src.id,
         stepNo,
-        equipmentId: String(row.equipmentId || row.equipmentIds?.[0] || '').trim(),
-      }
+        processId,
+        formulaName,
+        equipmentId: String(step.equipmentId || step.equipmentIds?.[0] || '').trim(),
+      })
     })
+    return opts
   })
+}
+
+/** 已存 holdStepNo 映射到按工序汇总后的选项 value */
+export function resolveHoldStepSelectValue({ options, orderId, holdStepNo, holdOrder }) {
+  const oid = String(orderId || '').trim()
+  const stepNo = Number(holdStepNo)
+  if (!oid || !(stepNo > 0)) return undefined
+  const list = Array.isArray(options) ? options : []
+  const step = stepsOfOrder(holdOrder).find((row) => Number(row.stepNo) === stepNo)
+  const processId = String(step?.processId || '').trim()
+  if (processId) {
+    const byProcess = list.find(
+      (opt) => String(opt.orderId) === oid && String(opt.processId || '') === processId,
+    )
+    if (byProcess) return byProcess.value
+  }
+  const exact = list.find((opt) => String(opt.orderId) === oid && Number(opt.stepNo) === stepNo)
+  if (exact) return exact.value
+  return encodeHoldStepOptionValue(oid, stepNo) || undefined
 }
 
 /**
@@ -307,14 +354,12 @@ export function formatOutputDestinationText({
   }
   if (holdStepNo != null && holdStepNo !== '' && Number(holdStepNo) > 0) {
     const target = holdOrder || order
-    const step = (target?.steps || target?.routeSnapshot || []).find(
-      (row) => Number(row.stepNo) === Number(holdStepNo),
-    )
-    const stepText = step ? `${holdStepNo} ${step.name || ''}`.trim() : String(holdStepNo)
+    const step = stepsOfOrder(target).find((row) => Number(row.stepNo) === Number(holdStepNo))
+    const processText = step ? holdProcessLabelOfStep(step) : String(holdStepNo)
     const formulaName = String(target?.formulaName || '').trim()
     const cross =
       holdOrderId && order?.id && String(holdOrderId) !== String(order.id) && formulaName
-    parts.push(cross ? `回填 ${formulaName} · ${stepText}` : `回填 ${stepText}`)
+    parts.push(cross ? `回填 ${formulaName} · ${processText}` : `回填 ${processText}`)
   }
   return parts.length ? parts.join(' · ') : ''
 }

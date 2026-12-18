@@ -231,10 +231,10 @@ import {
   initOutputDestinationDraft,
   isStockDestinationKind,
   listOutputDestinationKindOptions,
-  encodeHoldStepOptionValue,
   listOutputHoldStepOptions,
   outputDestinationRequiresLocation,
   parseHoldStepOptionValue,
+  resolveHoldStepSelectValue,
   stepEquipmentOption,
 } from '@/utils/outputDestination'
 import { deviceLabelById } from '@/mock/stepEquipment'
@@ -584,7 +584,20 @@ function onEquipmentPicked(equipmentId) {
 function holdStepValueOf(output) {
   const row = draftOf(output)
   if (row.holdStepNo == null || row.holdStepNo === '') return ''
-  return encodeHoldStepOptionValue(row.holdOrderId || order.value?.id, row.holdStepNo)
+  const orderId = String(row.holdOrderId || order.value?.id || '').trim()
+  const holdOrder =
+    row.holdOrder ||
+    reuseHoldSiblingOrders.value.find((item) => item.id === orderId) ||
+    listAllOrders().find((item) => item.id === orderId) ||
+    order.value
+  return (
+    resolveHoldStepSelectValue({
+      options: holdStepOptions.value,
+      orderId,
+      holdStepNo: row.holdStepNo,
+      holdOrder,
+    }) || ''
+  )
 }
 
 function holdStepLabelOf(output) {

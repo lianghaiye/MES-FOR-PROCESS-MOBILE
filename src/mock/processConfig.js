@@ -48,6 +48,12 @@ export function getActiveProcesses() {
   return ensureCache().filter((p) => p.status === '使用中')
 }
 
+export function getProcessById(id) {
+  const key = String(id || '').trim()
+  if (!key) return null
+  return ensureCache().find((p) => p.id === key) || null
+}
+
 export function getProcessCategories() {
   const cats = new Set(getActiveProcesses().map((p) => p.category))
   return [...cats]
