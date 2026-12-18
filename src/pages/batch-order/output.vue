@@ -64,18 +64,13 @@
           </text>
           <text class="picker-arrow">选择</text>
         </view>
-        <!-- 本单阶段（回用） -->
+        <!-- 回填工序：搜索选择，避免多配方工序列表过长时芯片铺满 -->
         <template v-else-if="draftOf(output).destinationKind === DEST.ORDER_STEP">
-          <view class="chips">
-            <view
-              v-for="opt in holdStepOptions"
-              :key="opt.value"
-              class="chip"
-              :class="{ active: Number(draftOf(output).holdStepNo) === Number(opt.value) }"
-              @tap="setHoldStep(output, opt.value)"
-            >
-              {{ opt.label }}
-            </view>
+          <view class="picker-input" @tap="openHoldStepPicker(output)">
+            <text :class="{ placeholder: !holdStepLabelOf(output) }">
+              {{ holdStepLabelOf(output) || '搜索选择回填工序' }}
+            </text>
+            <text class="picker-arrow">选择</text>
           </view>
           <text class="hint">设备（可改）</text>
           <view class="picker-input" @tap="openEquipmentPicker(output)">
@@ -193,6 +188,15 @@
       :empty-label="locationPickerEmptyLabel"
       @confirm="onLocationPicked"
     />
+    <SelectLocationSheet
+      v-model:open="holdStepPickerOpen"
+      :model-value="holdStepPickerId"
+      title="选择回填工序"
+      :options="holdStepPickerOptions"
+      allow-clear
+      empty-label="阶段"
+      @confirm="onHoldStepPicked"
+    />
   </view>
 </template>
 
@@ -227,13 +231,16 @@ import {
   initOutputDestinationDraft,
   isStockDestinationKind,
   listOutputDestinationKindOptions,
+  encodeHoldStepOptionValue,
   listOutputHoldStepOptions,
   outputDestinationRequiresLocation,
+  parseHoldStepOptionValue,
   stepEquipmentOption,
 } from '@/utils/outputDestination'
 import { deviceLabelById } from '@/mock/stepEquipment'
 import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
+import { listMainCharges, isRouteMain as isRouteMainOrder } from '@/utils/routeInstruction'
 
 const DEST = OUTPUT_DESTINATION_KIND
 
@@ -256,6 +263,9 @@ const locationPickerOptions = ref([])
 const locationPickerTitle = ref('选择位置')
 const locationPickerEmptyLabel = ref('位置')
 const locationPickerAllowClear = ref(true)
+const holdStepPickerOpen = ref(false)
+const holdStepPickerOutputId = ref('')
+const holdStepPickerId = ref('')
 
 const step = computed(() => order.value?.steps?.find((row) => row.stepNo === Number(stepNo.value)) || null)
 const visibleOutputs = computed(() => {
@@ -270,7 +280,26 @@ onLoad((query) => {
   outputId.value = query.outputId || ''
 })
 
-const holdStepOptions = computed(() => listOutputHoldStepOptions(order.value))
+const reuseHoldSiblingOrders = computed(() => {
+  const current = order.value
+  if (!current) return []
+  const mainId = isRouteMainOrder(current)
+    ? current.id
+    : String(current.routeInstructionId || '').trim()
+  if (!mainId) return []
+  return listMainCharges(listAllOrders(), mainId, { includeCancelled: true })
+})
+const holdStepOptions = computed(() =>
+  listOutputHoldStepOptions(order.value, reuseHoldSiblingOrders.value),
+)
+const holdStepPickerOptions = computed(() =>
+  (holdStepOptions.value || []).map((opt) => ({
+    id: opt.value,
+    name: opt.label,
+    kind: '',
+    code: '',
+  })),
+)
 const stepEquipOpt = computed(() =>
   stepEquipmentOption(order.value, stepNo.value),
 )
@@ -552,9 +581,43 @@ function onEquipmentPicked(equipmentId) {
   row.destinationEquipTouched = true
 }
 
-function setHoldStep(output, step) {
+function holdStepValueOf(output) {
   const row = draftOf(output)
-  row.holdStepNo = Number(row.holdStepNo) === Number(step) ? null : Number(step)
+  if (row.holdStepNo == null || row.holdStepNo === '') return ''
+  return encodeHoldStepOptionValue(row.holdOrderId || order.value?.id, row.holdStepNo)
+}
+
+function holdStepLabelOf(output) {
+  const key = holdStepValueOf(output)
+  if (!key) return ''
+  const hit = (holdStepOptions.value || []).find((opt) => opt.value === key)
+  return hit?.label || ''
+}
+
+function openHoldStepPicker(output) {
+  holdStepPickerOutputId.value = output.id
+  holdStepPickerId.value = holdStepValueOf(output)
+  holdStepPickerOpen.value = true
+}
+
+function onHoldStepPicked(value) {
+  const output = visibleOutputs.value.find((row) => row.id === holdStepPickerOutputId.value)
+  if (!output) return
+  const row = draftOf(output)
+  const text = String(value || '').trim()
+  if (!text) {
+    row.holdStepNo = null
+    row.holdOrderId = ''
+    row.holdOrder = null
+  } else {
+    const parsed = parseHoldStepOptionValue(text)
+    row.holdStepNo = parsed.stepNo
+    row.holdOrderId = parsed.orderId || order.value?.id || ''
+    row.holdOrder =
+      reuseHoldSiblingOrders.value.find((item) => item.id === parsed.orderId) ||
+      listAllOrders().find((item) => item.id === parsed.orderId) ||
+      order.value
+  }
   row.destinationEquipTouched = false
   syncDestinationFields(output)
 }
@@ -608,6 +671,7 @@ function submit() {
         locationId: d.locationId,
         equipmentId: d.equipmentId,
         holdStepNo: d.holdStepNo,
+        holdOrderId: d.holdOrderId || '',
         content: d.content,
         startAssay: d.startAssay,
         assayHardGate: d.assayHardGate,

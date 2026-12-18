@@ -22,7 +22,7 @@ export const OUTPUT_DESTINATION_KIND = {
 export const OUTPUT_DESTINATION_KIND_LABEL = {
   [OUTPUT_DESTINATION_KIND.STEP_WIP]: '本步设备在制',
   [OUTPUT_DESTINATION_KIND.OTHER_EQUIP]: '其他设备',
-  [OUTPUT_DESTINATION_KIND.ORDER_STEP]: '本单阶段',
+  [OUTPUT_DESTINATION_KIND.ORDER_STEP]: '回填工序',
   [OUTPUT_DESTINATION_KIND.STOCK]: '仓库/储罐',
   [OUTPUT_DESTINATION_KIND.STOCK_WAREHOUSE]: '仓库',
   [OUTPUT_DESTINATION_KIND.STOCK_TANK]: '储罐',
@@ -67,11 +67,61 @@ export function listOutputEquipmentOptions() {
   }))
 }
 
-export function listOutputHoldStepOptions(order) {
-  return (order?.steps || []).map((row) => ({
-    value: Number(row.stepNo),
-    label: `${row.stepNo} ${row.name || ''}`.trim(),
-  }))
+export function encodeHoldStepOptionValue(orderId, stepNo) {
+  const oid = String(orderId || '').trim()
+  const step = Number(stepNo)
+  if (!oid || !(step > 0)) return ''
+  return `${oid}::${step}`
+}
+
+export function parseHoldStepOptionValue(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return { orderId: '', stepNo: null }
+  const sep = text.lastIndexOf('::')
+  if (sep <= 0) {
+    const step = Number(text)
+    return { orderId: '', stepNo: step > 0 ? step : null }
+  }
+  return {
+    orderId: text.slice(0, sep).trim(),
+    stepNo: Number(text.slice(sep + 2)) > 0 ? Number(text.slice(sep + 2)) : null,
+  }
+}
+
+/**
+ * @param {object} order
+ * @param {object[]} [siblingOrders] 主令下各配方代表子令
+ */
+export function listOutputHoldStepOptions(order, siblingOrders = []) {
+  const siblings = Array.isArray(siblingOrders) ? siblingOrders.filter(Boolean) : []
+  let sources = []
+  if (siblings.length) {
+    const seen = new Set()
+    siblings.forEach((row) => {
+      const key = String(row.stageId || row.formulaId || row.id || '')
+      if (!key || seen.has(key)) return
+      seen.add(key)
+      sources.push(row)
+    })
+  } else if (order) {
+    sources = [order]
+  }
+  const multi = sources.length > 1
+  return sources.flatMap((src) => {
+    const formulaName = String(src.formulaName || '').trim() || '配方'
+    const steps = src.steps || src.routeSnapshot || []
+    return steps.map((row) => {
+      const stepNo = Number(row.stepNo)
+      const stepText = `${stepNo} ${row.name || ''}`.trim()
+      return {
+        value: encodeHoldStepOptionValue(src.id, stepNo),
+        label: multi ? `${formulaName} · ${stepText}` : stepText,
+        orderId: src.id,
+        stepNo,
+        equipmentId: String(row.equipmentId || row.equipmentIds?.[0] || '').trim(),
+      }
+    })
+  })
 }
 
 /**
@@ -175,14 +225,17 @@ export function applyOutputDestinationKind(record, order, locations = []) {
     record.equipmentId = stepEquip
     record.locationId = ''
     record.holdStepNo = null
+    record.holdOrderId = ''
   } else if (kind === OUTPUT_DESTINATION_KIND.OTHER_EQUIP) {
     record.locationId = ''
     record.holdStepNo = null
+    record.holdOrderId = ''
     if (!record.destinationEquipTouched) record.equipmentId = ''
   } else if (kind === OUTPUT_DESTINATION_KIND.ORDER_STEP) {
     record.locationId = ''
     if (record.holdStepNo != null && record.holdStepNo !== '') {
-      const step = (order?.steps || []).find(
+      const target = record.holdOrder || order
+      const step = (target?.steps || target?.routeSnapshot || []).find(
         (row) => Number(row.stepNo) === Number(record.holdStepNo),
       )
       const eq = String(step?.equipmentId || step?.equipmentIds?.[0] || '').trim()
@@ -193,6 +246,7 @@ export function applyOutputDestinationKind(record, order, locations = []) {
   } else if (isStockDestinationKind(kind)) {
     record.equipmentId = ''
     record.holdStepNo = null
+    record.holdOrderId = ''
     const loc = String(record.locationId || '').trim()
     if (loc) {
       const allowed = new Set(
@@ -240,7 +294,9 @@ export function formatOutputDestinationText({
   locationName,
   equipmentId,
   holdStepNo,
+  holdOrderId,
   order,
+  holdOrder,
 }) {
   const parts = []
   if (locationId || locationName) {
@@ -250,9 +306,15 @@ export function formatOutputDestinationText({
     parts.push(`设备 ${deviceLabelById(equipmentId) || equipmentId}`)
   }
   if (holdStepNo != null && holdStepNo !== '' && Number(holdStepNo) > 0) {
-    const step = (order?.steps || []).find((row) => Number(row.stepNo) === Number(holdStepNo))
-    const label = step ? `${holdStepNo} ${step.name || ''}`.trim() : String(holdStepNo)
-    parts.push(`回填 ${label}`)
+    const target = holdOrder || order
+    const step = (target?.steps || target?.routeSnapshot || []).find(
+      (row) => Number(row.stepNo) === Number(holdStepNo),
+    )
+    const stepText = step ? `${holdStepNo} ${step.name || ''}`.trim() : String(holdStepNo)
+    const formulaName = String(target?.formulaName || '').trim()
+    const cross =
+      holdOrderId && order?.id && String(holdOrderId) !== String(order.id) && formulaName
+    parts.push(cross ? `回填 ${formulaName} · ${stepText}` : `回填 ${stepText}`)
   }
   return parts.length ? parts.join(' · ') : ''
 }

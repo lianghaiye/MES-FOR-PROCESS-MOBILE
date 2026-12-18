@@ -1266,6 +1266,9 @@ export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) 
       holdStepRaw != null && holdStepRaw !== '' && Number(holdStepRaw) > 0
         ? Number(holdStepRaw)
         : null
+    const holdOrderId = holdStepNo
+      ? String(incoming?.holdOrderId || order.id || '').trim()
+      : ''
     const loc = locationId
       ? (state.locations || []).find((row) => row.id === locationId) || null
       : null
@@ -1315,6 +1318,7 @@ export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) 
       locationName: loc?.name || '',
       equipmentId: equipmentId || '',
       holdStepNo,
+      holdOrderId,
       disposition,
       productionRouteId: order.productionRouteId && disposition === 'hold_feed' ? order.productionRouteId : '',
       inboundAt: at,
@@ -1337,6 +1341,7 @@ export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) 
       locationName: loc?.name || '',
       equipmentId: equipmentId || '',
       holdStepNo,
+      holdOrderId,
       batchId: materialBatch.id,
       contentUsed,
       contentPending: !hasContent,

@@ -31,7 +31,7 @@
           </view>
           <view class="main">
             <text class="name">{{ row.name }}</text>
-            <text class="meta">{{ kindText(row.kind) }}{{ row.code ? ` · ${row.code}` : '' }}</text>
+            <text v-if="rowMeta(row)" class="meta">{{ rowMeta(row) }}</text>
           </view>
         </view>
       </scroll-view>
@@ -103,7 +103,14 @@ watch(
 function kindText(kind) {
   if (kind === 'tank') return '储罐'
   if (kind === 'silo' || kind === 'warehouse') return '仓库'
-  return '位置'
+  return ''
+}
+
+function rowMeta(row) {
+  const kind = kindText(row.kind)
+  const code = String(row.code || '').trim()
+  if (kind && code) return `${kind} · ${code}`
+  return kind || code || ''
 }
 
 function applySearch() {
