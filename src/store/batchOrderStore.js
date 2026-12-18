@@ -39,10 +39,10 @@ import {
   normalizeFeedDeductMode,
   normalizeFeedSource,
   nowStamp,
-  locationKindForDisposition,
   planFeedFifoAllocations,
   todayStamp,
 } from '@/utils/batchExecution'
+import { filterOutputLocations } from '@/utils/outputDestination'
 import { canSeeAllOrders, filterOrdersForUser, firstOperableOpenStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import {
   chargeSegmentOpen,
@@ -122,15 +122,62 @@ function ensureDemoExtras() {
       row.productionRouteId === 'pr-lithium-precip',
   )
   routeOrders.forEach((order) => {
-    if (state.orders.some((row) => row.id === order.id)) return
-    state.orders.unshift(JSON.parse(JSON.stringify(order)))
-    changed = true
+    const existing = state.orders.find((row) => row.id === order.id)
+    if (!existing) {
+      state.orders.unshift(JSON.parse(JSON.stringify(order)))
+      changed = true
+      return
+    }
+    // 已落本地的路线子令：补齐 MOCK 漏配的计划投料行（不覆盖已有过账）
+    const seedLines = order.feedLines || []
+    if (seedLines.length) {
+      if (!Array.isArray(existing.feedLines)) existing.feedLines = []
+      seedLines.forEach((line) => {
+        if (existing.feedLines.some((row) => row.id === line.id)) return
+        existing.feedLines.push(JSON.parse(JSON.stringify(line)))
+        changed = true
+      })
+    }
+    // 补齐缺失工艺阶段，避免执行页 step 找不到整页空白
+    const seedSteps = order.steps || []
+    if (seedSteps.length) {
+      if (!Array.isArray(existing.steps)) existing.steps = []
+      seedSteps.forEach((seedStep) => {
+        const hit = existing.steps.find((row) => Number(row.stepNo) === Number(seedStep.stepNo))
+        if (!hit) {
+          existing.steps.push(JSON.parse(JSON.stringify(seedStep)))
+          changed = true
+          return
+        }
+        if (!Array.isArray(hit.targets)) {
+          hit.targets = Array.isArray(seedStep.targets) ? JSON.parse(JSON.stringify(seedStep.targets)) : []
+          changed = true
+        }
+        if (!Array.isArray(hit.outputs)) {
+          hit.outputs = Array.isArray(seedStep.outputs) ? JSON.parse(JSON.stringify(seedStep.outputs)) : []
+          changed = true
+        }
+        if (!Array.isArray(hit.assaySchemes)) {
+          hit.assaySchemes = Array.isArray(seedStep.assaySchemes)
+            ? JSON.parse(JSON.stringify(seedStep.assaySchemes))
+            : []
+          changed = true
+        }
+        if (!hit.name && seedStep.name) {
+          hit.name = seedStep.name
+          changed = true
+        }
+      })
+      existing.steps.sort((a, b) => Number(a.stepNo) - Number(b.stepNo))
+    }
   })
   ;(seed.batches || [])
     .filter(
       (row) =>
         row.productionRouteId === 'pr-acid-leach' ||
-        row.productionRouteId === 'pr-lithium-precip',
+        row.productionRouteId === 'pr-lithium-precip' ||
+        // 酸浸辅料演示库存（高酸水/浓硫酸/石灰浆）
+        String(row.id || '').startsWith('mb-al-'),
     )
     .forEach((row) => {
       if (state.batches.some((item) => item.id === row.id)) return
@@ -351,20 +398,9 @@ export function listFeedPlaces() {
   }))
 }
 
-/** 产出去向位置。入仓库只出仓，入储罐只出罐，其余去向仓罐都可选 */
-export function listOutputLocations(disposition) {
-  const kind = locationKindForDisposition(disposition)
-  return (ensure().locations || [])
-    .filter((row) => {
-      if (!kind) return true
-      const rowKind = row.kind === 'tank' ? 'tank' : 'silo'
-      return rowKind === kind
-    })
-    .map((row) => ({
-      id: row.id,
-      name: row.name,
-      kind: row.kind === 'tank' ? 'tank' : 'silo',
-    }))
+/** 产出去向位置。入仓库只出仓，入储罐只出罐；可按 destinationKind 再收窄 */
+export function listOutputLocations(disposition, opts = {}) {
+  return filterOutputLocations(ensure().locations || [], disposition, opts)
 }
 
 /** 本步计划外可选物料（其他步骤配方行 + 库存） */
@@ -779,18 +815,19 @@ export function addRouteCharge(mainId, stageId) {
   const main = (state.orders || []).find((row) => row.id === mainId)
   if (!isRouteMain(main)) throw new Error('不是多配方主令')
   if (main.status === 'done') throw new Error('主令已完成，不能再开槽')
-  const sample = listFormulaCharges(state.orders, mainId, stageId)[0]
+  const siblings = listFormulaCharges(state.orders, mainId, stageId, { includeCancelled: true })
+  const sample = siblings.find((row) => row.status !== 'cancelled') || siblings[0]
   if (!sample) throw new Error('找不到该配方')
   if (isRouteEntryStage(state.orders, main, stageId)) throw new Error('入口段不能再开一槽')
-  const siblings = listFormulaCharges(state.orders, mainId, stageId)
-  const seq = Math.max(...siblings.map((row) => Number(row.campaignSeq) || 1)) + 1
+  const seq = Math.max(0, ...siblings.map((row) => Number(row.campaignSeq) || 1)) + 1
   const copy = JSON.parse(JSON.stringify(sample))
   const id = `bo-route-${Date.now()}`
   Object.assign(copy, {
     id,
     batchNo: `${main.batchNo}-S${seq}`,
     campaignSeq: seq,
-    status: 'running',
+    status: 'pending_release',
+    extraCharge: true,
     feeds: [],
     outputsPosted: [],
     confirmedSteps: [],
@@ -800,6 +837,7 @@ export function addRouteCharge(mainId, stageId) {
     completedAt: '',
     completedBy: '',
     createdAt: stamp(),
+    remark: '生产中多开的一槽',
   })
   state.orders.unshift(copy)
   persist()

@@ -321,7 +321,6 @@ function coproductReadyOrder() {
         baseQty: 3600,
         calcMode: 'fixed',
         destination: '暂存仓',
-        allowWorkshopStaging: true,
       },
       {
         id: 'out-by-brine',
@@ -332,7 +331,6 @@ function coproductReadyOrder() {
         baseQty: 95,
         calcMode: 'fixed',
         destination: '卤水罐',
-        allowWorkshopStaging: true,
       },
       {
         id: 'out-by-slag',
@@ -343,7 +341,6 @@ function coproductReadyOrder() {
         baseQty: 82,
         calcMode: 'fixed',
         destination: '渣场',
-        allowWorkshopStaging: true,
       },
       {
         id: 'out-waste-fslag',

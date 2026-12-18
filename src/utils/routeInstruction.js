@@ -8,14 +8,14 @@ export function isRouteCharge(order) {
   return order?.instructionRole === 'charge'
 }
 
-export function listMainCharges(orders, mainId) {
+export function listMainCharges(orders, mainId, { includeCancelled = false } = {}) {
   return (orders || [])
-    .filter(
-      (row) =>
-        row.instructionRole === 'charge' &&
-        row.routeInstructionId === mainId &&
-        row.status !== 'cancelled',
-    )
+    .filter((row) => {
+      if (row.instructionRole !== 'charge') return false
+      if (row.routeInstructionId !== mainId) return false
+      if (!includeCancelled && row.status === 'cancelled') return false
+      return true
+    })
     .sort(
       (a, b) =>
         (Number(a.formulaSeq) || 0) - (Number(b.formulaSeq) || 0) ||
@@ -26,15 +26,15 @@ export function listMainCharges(orders, mainId) {
 /** 每个配方只留一条，供切换。 */
 export function listRouteFormulas(orders, mainId) {
   const seen = new Set()
-  return listMainCharges(orders, mainId).filter((row) => {
+  return listMainCharges(orders, mainId, { includeCancelled: true }).filter((row) => {
     if (!row.stageId || seen.has(row.stageId)) return false
     seen.add(row.stageId)
     return true
   })
 }
 
-export function listFormulaCharges(orders, mainId, stageId) {
-  return listMainCharges(orders, mainId).filter((row) => row.stageId === stageId)
+export function listFormulaCharges(orders, mainId, stageId, { includeCancelled = false } = {}) {
+  return listMainCharges(orders, mainId, { includeCancelled }).filter((row) => row.stageId === stageId)
 }
 
 export function isRouteEntryStage(orders, main, stageId) {

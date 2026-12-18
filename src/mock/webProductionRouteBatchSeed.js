@@ -71,6 +71,20 @@ function holdBatch(opts) {
   }
 }
 
+/** 线边合格库存，供配方辅料投料演示 */
+function stockBatch(opts) {
+  return {
+    expiryControl: false,
+    expiryDate: '',
+    status: 'released',
+    unit: 't',
+    sourceType: 'receipt',
+    locationId: 'loc-tank-brine',
+    locationName: '卤水罐',
+    ...opts,
+  }
+}
+
 /** 酸浸到精卤水：浆化 → 一浸 →（二浸→一洗→二洗）∥（中和→黄渣） */
 function acidLeachRoutePack() {
   const routeId = 'pr-acid-leach'
@@ -220,7 +234,13 @@ function acidLeachRoutePack() {
         ],
       }),
     ],
-    feedLines: [feedLine('line-al-slurry', 1, 'pi-al-slurry', '含锂浆料', 420)],
+    // 对齐 Web formula-al-leach1：进料浆料 / 补高酸 / 加浓硫酸 / 石灰回调
+    feedLines: [
+      feedLine('line-al-slurry', 1, 'pi-al-slurry', '含锂浆料', 420),
+      feedLine('line-al-high-acid', 2, 'pi-al-high-acid', '高酸水', 90),
+      feedLine('line-al-sulfuric1', 3, 'pi-sulfuric', '浓硫酸', 30),
+      feedLine('line-al-lime', 4, 'pi-al-lime', '石灰浆', 6),
+    ],
   })
 
   const leach2 = chargeBase({
@@ -258,7 +278,11 @@ function acidLeachRoutePack() {
         ],
       }),
     ],
-    feedLines: [feedLine('line-al-slag1', 1, 'pi-al-leach1-slag', '一次酸浸渣', 90)],
+    // 对齐 Web：进料一次酸浸渣 + 加硫酸
+    feedLines: [
+      feedLine('line-al-slag1', 1, 'pi-al-leach1-slag', '一次酸浸渣', 90),
+      feedLine('line-al-sulfuric2', 2, 'pi-sulfuric', '浓硫酸', 18),
+    ],
   })
 
   const wash1 = chargeBase({
@@ -455,7 +479,33 @@ function acidLeachRoutePack() {
         locationName: '卤水罐',
         sourceId: slurryId,
       }),
-      // 预留批次号，方便一浸产出后演示；当前未登记，数量为 0 的不建
+      stockBatch({
+        id: 'mb-al-high-acid-01',
+        batchNo: 'HA-DEMO-01',
+        itemId: 'pi-al-high-acid',
+        itemName: '高酸水',
+        qty: 200,
+        content: 0.08,
+        productionRouteId: routeId,
+      }),
+      stockBatch({
+        id: 'mb-al-sulfuric-01',
+        batchNo: 'H2SO4-DEMO-01',
+        itemId: 'pi-sulfuric',
+        itemName: '浓硫酸',
+        qty: 80,
+        content: 0.98,
+        productionRouteId: routeId,
+      }),
+      stockBatch({
+        id: 'mb-al-lime-01',
+        batchNo: 'LIME-DEMO-01',
+        itemId: 'pi-al-lime',
+        itemName: '石灰浆',
+        qty: 40,
+        content: 0.2,
+        productionRouteId: routeId,
+      }),
     ],
   }
 }

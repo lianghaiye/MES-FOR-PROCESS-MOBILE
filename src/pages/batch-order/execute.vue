@@ -19,7 +19,7 @@
       </view>
     </view>
 
-    <view v-if="step.targets.length" class="card">
+    <view v-if="(step.targets || []).length" class="card">
       <view class="section-head">
         <text class="section">配方参数要求</text>
         <button v-if="operable && !confirmed" class="btn-sm" size="mini" @tap="goParam">实绩录入</button>
@@ -282,6 +282,9 @@
       <button class="btn outline-block" @tap="goConfirmPage">去确认本步…</button>
     </view>
   </view>
+  <view v-else class="page">
+    <view class="empty">{{ loadError || '未找到步骤，请返回列表重进' }}</view>
+  </view>
 </template>
 
 <script setup>
@@ -312,6 +315,7 @@ import { getUser, isLoggedIn } from '@/utils/auth'
 const orderId = ref('')
 const stepNo = ref(1)
 const order = ref(null)
+const loadError = ref('')
 const user = ref(getUser())
 const feedLogOpenMap = reactive({})
 const outputLogOpenMap = reactive({})
@@ -319,7 +323,10 @@ const patchingId = ref('')
 const patchingFeedId = ref('')
 const patchContent = ref('')
 
-const step = computed(() => order.value?.steps?.find((row) => row.stepNo === Number(stepNo.value)) || null)
+const step = computed(
+  () =>
+    order.value?.steps?.find((row) => Number(row.stepNo) === Number(stepNo.value)) || null,
+)
 const operable = computed(() =>
   Boolean(
     order.value &&
@@ -339,7 +346,7 @@ const confirmInfo = computed(
 )
 const gateText = computed(() => (step.value ? gateLabel(step.value.releaseMode) : ''))
 const feedLines = computed(() =>
-  (order.value?.feedLines || []).filter((line) => line.stepNo === Number(stepNo.value)),
+  (order.value?.feedLines || []).filter((line) => Number(line.stepNo) === Number(stepNo.value)),
 )
 const assaySchemes = computed(() => step.value?.assaySchemes || [])
 const paramHistory = computed(() =>
@@ -382,10 +389,23 @@ onShow(() => {
 })
 
 function reload() {
-  const visible = getVisibleOrder(orderId.value, user.value)
-  const next = visible || getOrder(orderId.value)
-  // 过账是原地改库存对象。引用不变时返回本页不会触发重绘。
-  order.value = next ? JSON.parse(JSON.stringify(next)) : null
+  loadError.value = ''
+  try {
+    const visible = getVisibleOrder(orderId.value, user.value)
+    const next = visible || getOrder(orderId.value)
+    // 过账是原地改库存对象。引用不变时返回本页不会触发重绘。
+    order.value = next ? JSON.parse(JSON.stringify(next)) : null
+    if (!order.value) {
+      loadError.value = `未找到指令 ${orderId.value || '—'}`
+      return
+    }
+    if (!step.value) {
+      loadError.value = `指令 ${order.value.batchNo || orderId.value} 没有第 ${stepNo.value} 步`
+    }
+  } catch (error) {
+    order.value = null
+    loadError.value = error?.message || '加载执行页失败'
+  }
 }
 
 function assertOperable() {
@@ -672,18 +692,11 @@ function goFeed(line) {
     uni.showToast({ title: error.message, icon: 'none' })
     return
   }
+  // 无可投批次也进投料页，由投料页空态提示；不在执行页拦截
   const source = resolveFeedSourceForItem(order.value, line.itemId)
-  if (!source) {
-    uni.showToast({
-      title: order.value?.productionRouteId
-        ? '没有可投批次（线边新料 / 回流 / 上游产出）'
-        : '没有可投的合格、让步或回流批次',
-      icon: 'none',
-    })
-    return
-  }
+  const sourceQuery = source ? `&source=${source}` : ''
   uni.navigateTo({
-    url: `/pages/batch-order/feed?id=${orderId.value}&stepNo=${stepNo.value}&lineId=${line.id}&source=${source}`,
+    url: `/pages/batch-order/feed?id=${orderId.value}&stepNo=${stepNo.value}&lineId=${line.id}${sourceQuery}`,
   })
 }
 
@@ -1214,5 +1227,13 @@ function goConfirmPage() {
   margin-top: 8rpx;
   color: #d48806;
   font-size: 24rpx;
+}
+
+.empty {
+  padding: 120rpx 32rpx;
+  text-align: center;
+  color: $text-secondary;
+  font-size: 28rpx;
+  line-height: 1.5;
 }
 </style>

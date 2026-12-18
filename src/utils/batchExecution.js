@@ -1017,6 +1017,11 @@ export function isStockOutputDisposition(value) {
   return text === 'warehouse' || text === 'tank' || text === 'inbound'
 }
 
+/** 登记产出时：仅入库类（仓库/储罐）必须库位；下游待投等可选。对齐 Web outputDestinationRequiresLocation */
+export function outputDestinationRequiresLocation(disposition) {
+  return isStockOutputDisposition(String(disposition || '').trim())
+}
+
 export function isPendingDecideDisposition(value) {
   const text = normalizeOutputDisposition(value)
   return text === 'hold_decide' || text === 'pending_decide'
@@ -1075,30 +1080,22 @@ export function dispositionRequiresOutputAssayPass(value) {
   )
 }
 
-/** @param {object} output */
-export function outputDispositionOptions(output) {
-  const role = output?.role
-  let options =
-    role === 'main'
-      ? OUTPUT_DISPOSITION_OPTIONS.filter(
-          (item) =>
-            isStockOutputDisposition(item.value) ||
-            item.value === 'staging' ||
-            item.value === 'hold_feed' ||
-            item.value === 'hold_decide' ||
-            item.value === 'scrap',
-        )
-      : OUTPUT_DISPOSITION_OPTIONS.slice()
-  const stagingByRole = role === 'co' || role === 'by'
-  if (!output?.allowWorkshopStaging && !stagingByRole) {
-    options = options.filter((item) => item.value !== 'staging')
-  }
-  return options
+/**
+ * 产出处理方式选项：各角色（含主产品）开放全集，含回用/再提/待合并入库。
+ * 对齐 Web：不再按角色或物料开关收窄「能否选」；差异只在默认值。
+ */
+export function outputDispositionOptions() {
+  return OUTPUT_DISPOSITION_OPTIONS.slice()
 }
 
+/**
+ * 草稿默认处理方式（单配方口径）。
+ * 多配方另见 resolveOutputDispositionDefault（有后段等料时默认下游待投）。
+ */
 export function defaultOutputDisposition(role, itemName, output) {
   if (role === 'recycle') return 'reuse'
   if (role === 'waste') return 'scrap'
+  // 单配方：产出行配置了开下游 → 默认下游待投
   if (output?.downstreamSpawnEnabled || (output?.downstreamFormulaIds || []).length) {
     return 'hold_feed'
   }
@@ -1113,31 +1110,34 @@ export function defaultOutputDisposition(role, itemName, output) {
   return 'reuse'
 }
 
+/**
+ * 登记草稿默认处理方式（对齐 Web）。
+ * 多配方：本主令后段已有等该物料的子令 → 默认下游待投；否则同单配方默认。
+ */
+export function resolveOutputDispositionDefault({ role, itemName, output, order, orders }) {
+  let disposition = defaultOutputDisposition(role, itemName, output)
+  if (order?.productionRouteId) {
+    const children = listRouteHoldChildren({ orders: orders || [] }, order, output?.itemId)
+    if (children.length) disposition = 'hold_feed'
+  }
+  return disposition
+}
+
 export function defaultOutputLocation(places, { disposition, role, itemName } = {}) {
   const tanks = places || []
   const name = String(itemName || '')
   const byName = (keyword) => tanks.find((tank) => String(tank.name || '').includes(keyword))?.id || ''
-  if (disposition === 'hold_feed') {
-    return byName('卤') || byName('渣') || tanks[0]?.id || ''
-  }
-  if (disposition === 'tank' || disposition === 'reuse') {
+  // 非入库类位置选填：不预填，避免误写成必选
+  if (!outputDestinationRequiresLocation(disposition)) return ''
+  if (disposition === 'tank') {
     if (name.includes('卤')) return byName('卤')
-    if (name.includes('回收') || disposition === 'reuse') {
-      return byName('回用') || byName('回收') || tanks[0]?.id || ''
-    }
     if (name.includes('液') || name.includes('水')) return byName('中转') || tanks[0]?.id || ''
     return tanks[0]?.id || ''
   }
-  if (disposition === 'reextract' || isPendingDecideDisposition(disposition)) {
-    if (name.includes('渣')) return byName('渣') || tanks[0]?.id || ''
-    if (name.includes('卤')) return byName('卤') || tanks[0]?.id || ''
-    if (disposition === 'reuse' || isPendingDecideDisposition(disposition)) {
-      return byName('回收') || byName('暂存') || tanks[0]?.id || ''
-    }
-    return byName('渣') || tanks[0]?.id || ''
+  if (disposition === 'warehouse' || disposition === 'inbound') {
+    if (role === 'main') return byName('成品') || tanks[0]?.id || ''
+    return tanks[0]?.id || ''
   }
-  if (disposition === 'scrap') return byName('废') || tanks[0]?.id || ''
-  if (role === 'main') return byName('成品') || tanks[0]?.id || ''
   return tanks[0]?.id || ''
 }
 
@@ -1145,16 +1145,88 @@ export function outputLocationFieldLabel() {
   return '位置'
 }
 
-function locationPlaceholder(disposition) {
-  if (disposition === 'hold_feed') return '下游待投位置'
-  if (disposition === 'hold_decide' || disposition === 'pending_decide') return '留位待判位置'
-  if (disposition === 'tank') return '储罐'
-  if (disposition === 'warehouse') return '仓库'
-  if (disposition === 'staging') return '仓/罐'
-  if (disposition === 'reuse') return '回流位置'
-  if (disposition === 'reextract') return '待再提位置'
-  if (disposition === 'scrap') return '废弃位置'
-  return '位置'
+/** 多配方：本令产出物料的后段交接子令（对齐 Web listRouteHoldChildren） */
+export function listRouteHoldChildren(state, order, itemId) {
+  if (!order?.id || !order.productionRouteId || !itemId) return []
+  return (state.orders || [])
+    .filter((row) => {
+      if (row.parentOrderId !== order.id) return false
+      if (row.status === 'cancelled') return false
+      if (row.instructionRole === 'route' || row.instructionRole === 'formula') return false
+      if (String(row.holdItemId || '') === String(itemId)) return true
+      // 小程序种子未必带 holdItemId：后段投料行含该物料也算交接子令
+      return (row.feedLines || []).some((line) => line.itemId === itemId)
+    })
+    .sort((a, b) => (Number(a.campaignSeq) || 0) - (Number(b.campaignSeq) || 0))
+}
+
+function listRouteHoldConsumers(state, order, itemId) {
+  const children = listRouteHoldChildren(state, order, itemId)
+  const stageIds = new Set(children.map((row) => row.stageId).filter(Boolean))
+  const rows = (state.orders || []).filter((row) => {
+    if (row.status === 'cancelled') return false
+    if (row.instructionRole === 'route' || row.instructionRole === 'formula') return false
+    if (row.productionRouteId !== order.productionRouteId) return false
+    if (String(row.holdItemId || '') === String(itemId)) return true
+    if (stageIds.has(row.stageId)) return true
+    return false
+  })
+  return rows.sort((a, b) => {
+    const aSamePlan = a.feedPlanId && a.feedPlanId === order.feedPlanId ? 0 : 1
+    const bSamePlan = b.feedPlanId && b.feedPlanId === order.feedPlanId ? 0 : 1
+    if (aSamePlan !== bSamePlan) return aSamePlan - bSamePlan
+    const aDirect = a.parentOrderId === order.id ? 0 : 1
+    const bDirect = b.parentOrderId === order.id ? 0 : 1
+    if (aDirect !== bDirect) return aDirect - bDirect
+    return (Number(a.campaignSeq) || 0) - (Number(b.campaignSeq) || 0)
+  })
+}
+
+/** 把上游 hold_feed 源批记到后段投料行 preferredBatches（对齐 Web rememberPreferredBatch） */
+function rememberPreferredBatch(child, { batchId, batchNo, itemId, qty }) {
+  if (!child || !batchId || !itemId) return
+  if (!Array.isArray(child.branchSourceBatchIds)) child.branchSourceBatchIds = []
+  if (!child.branchSourceBatchIds.includes(batchId)) child.branchSourceBatchIds.push(batchId)
+  if (!child.branchSourceBatchId) child.branchSourceBatchId = batchId
+  if (!Array.isArray(child.feedLines)) child.feedLines = []
+  const line = child.feedLines.find((row) => row.itemId === itemId)
+  if (!line) return
+  if (!Array.isArray(line.preferredBatches)) line.preferredBatches = []
+  const prev = line.preferredBatches.find((row) => row.batchId === batchId)
+  if (prev) prev.qty = round3(Number(prev.qty) + Number(qty))
+  else line.preferredBatches.push({ batchId, batchNo: batchNo || '', qty: round3(qty) })
+  const first = line.preferredBatches[0] || {}
+  line.preferredBatchId = first.batchId || ''
+  line.preferredBatchNo = first.batchNo || ''
+}
+
+/** 多配方下游待投：不新开指令，源批交给后段可扣 */
+function attachRouteHoldFeed(state, order, output) {
+  if (!order?.productionRouteId) return null
+  if (normalizeOutputDisposition(output?.disposition) !== 'hold_feed') return null
+  const consumers = listRouteHoldConsumers(state, order, output.itemId)
+  if (!consumers.length) return null
+  if (!Array.isArray(output.downstreamAllocations)) output.downstreamAllocations = []
+  consumers.forEach((child) => {
+    if (output.downstreamAllocations.some((row) => row.orderId === child.id)) return
+    rememberPreferredBatch(child, {
+      batchId: output.batchId,
+      batchNo: output.batchNo,
+      itemId: output.itemId,
+      qty: output.qty,
+    })
+    if (!output.downstreamAllocations.some((row) => row.orderId === child.id)) {
+      output.downstreamAllocations.push({
+        orderId: child.id,
+        batchNo: child.batchNo,
+        qty: 0,
+      })
+    }
+  })
+  const first = consumers[0]
+  output.branchOrderId = first.id
+  output.branchBatchNo = first.batchNo
+  return consumers
 }
 
 export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) {
@@ -1186,13 +1258,24 @@ export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) 
     const allowed = outputDispositionOptions(output).some((item) => item.value === disposition)
     if (!allowed) throw new Error(`${output.itemName}不能选择该处理方式`)
     // 硬门禁不挡登记选型；回流投/下游投等使用时再卡
+    // 去向：equipmentId / locationId / holdStepNo；库位仅入库类必填（对齐 Web）
     const locationId = String(incoming?.locationId || '').trim()
+    const equipmentId = String(incoming?.equipmentId || '').trim()
+    const holdStepRaw = incoming?.holdStepNo
+    const holdStepNo =
+      holdStepRaw != null && holdStepRaw !== '' && Number(holdStepRaw) > 0
+        ? Number(holdStepRaw)
+        : null
     const loc = locationId
       ? (state.locations || []).find((row) => row.id === locationId) || null
       : null
-    if (createsOutputBatchDisposition(disposition)) {
+    if (createsOutputBatchDisposition(disposition) && outputDestinationRequiresLocation(disposition)) {
       if (!locationId || !loc) {
-        throw new Error(`${output.itemName}请选择${locationPlaceholder(disposition)}`)
+        throw new Error(
+          disposition === 'tank'
+            ? `${output.itemName}入库--储罐请选择储罐`
+            : `${output.itemName}入库--仓库请选择仓库或料仓`,
+        )
       }
       const needKind = locationKindForDisposition(disposition)
       const actualKind = loc.kind === 'tank' ? 'tank' : 'silo'
@@ -1203,6 +1286,8 @@ export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) 
             : `${output.itemName}入仓库请选择仓库`,
         )
       }
+    } else if (locationId && !loc) {
+      throw new Error(`${output.itemName}去向库位不存在`)
     }
     const expected = outputExpectedQty(output, order)
     const contentRaw = incoming?.content
@@ -1228,6 +1313,8 @@ export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) 
       content: contentUsed,
       locationId: loc?.id || '',
       locationName: loc?.name || '',
+      equipmentId: equipmentId || '',
+      holdStepNo,
       disposition,
       productionRouteId: order.productionRouteId && disposition === 'hold_feed' ? order.productionRouteId : '',
       inboundAt: at,
@@ -1248,6 +1335,8 @@ export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) 
       disposition,
       locationId: loc?.id || '',
       locationName: loc?.name || '',
+      equipmentId: equipmentId || '',
+      holdStepNo,
       batchId: materialBatch.id,
       contentUsed,
       contentPending: !hasContent,
@@ -1262,6 +1351,9 @@ export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) 
       downstreamAllocations: [],
     }
     order.outputsPosted.push(posted)
+    if (order.productionRouteId && disposition === 'hold_feed') {
+      attachRouteHoldFeed(state, order, posted)
+    }
   })
   return order
 }

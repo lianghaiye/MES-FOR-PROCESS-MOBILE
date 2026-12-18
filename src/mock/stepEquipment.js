@@ -75,6 +75,22 @@ function usableDevices() {
   return listStoredDevices().filter((row) => row?.id && !EQUIPMENT_UNUSABLE.has(row.status))
 }
 
+/** 全部可用设备（产出去向「其他设备」等） */
+export function listUsableDevices() {
+  return usableDevices().map((row) => ({
+    id: row.id,
+    code: row.code || '',
+    name: row.name || row.code || row.id,
+    status: row.status || '在用',
+  }))
+}
+
+export function deviceLabelById(id) {
+  const device = getEquipment(id)
+  if (!device) return String(id || '').trim()
+  return device.code ? `${device.code} ${device.name}` : device.name || device.id
+}
+
 export function stepEquipmentOptions(step) {
   const ids = configuredEquipmentIds(step)
   if (ids.length) return ids.map((id) => getEquipment(id)).filter(Boolean)

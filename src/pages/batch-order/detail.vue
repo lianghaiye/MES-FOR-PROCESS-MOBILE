@@ -96,6 +96,7 @@
         v-for="item in routeCharges"
         :key="item.id"
         class="step"
+        :class="{ 'step-cancelled': item.status === 'cancelled' }"
         @tap="selectedChargeId = item.id"
       >
         <view class="step-head">
@@ -106,6 +107,7 @@
       </view>
       <button class="btn" @tap="goCharge">去执行</button>
       <button v-if="canAddCharge" class="btn" @tap="addCharge">再开一槽</button>
+      <text class="hint">再开一槽后请到 Web 下发或删除；待下发子令删除后不再展示。</text>
       <button class="btn" @tap="goOverview">全路线总览</button>
       <button v-if="canSeeAll && order.status === 'running'" class="btn" @tap="finishMain">完成主令</button>
       <text v-if="order.status === 'done'" class="hint">主令已完成，各槽不能再投料、产出或确认。</text>
@@ -280,7 +282,11 @@ const routeFormulas = computed(() =>
   isRouteMain.value ? listRouteFormulas(listAllOrders(), order.value.id) : [],
 )
 const routeCharges = computed(() =>
-  isRouteMain.value ? listFormulaCharges(listAllOrders(), order.value.id, selectedStageId.value) : [],
+  isRouteMain.value
+    ? listFormulaCharges(listAllOrders(), order.value.id, selectedStageId.value, {
+        includeCancelled: true,
+      })
+    : [],
 )
 const canAddCharge = computed(
   () =>
@@ -686,7 +692,10 @@ function pickStage(stageId) {
 }
 
 function chargeState(item) {
-  if (item.status === 'done') return '完成'
+  if (item.status === 'cancelled') return '已作废'
+  if (item.status === 'pending_release') return '待下发'
+  if (item.status === 'done') return '已完成'
+  if (item.status === 'running') return '执行中'
   const steps = (item.steps || []).filter((step) => step.enabledOnOrder !== false)
   const confirmed = new Set((item.confirmedSteps || []).map((row) => Number(row.stepNo)))
   if (steps.length && steps.every((step) => confirmed.has(Number(step.stepNo)))) return '已确认'
@@ -696,6 +705,14 @@ function chargeState(item) {
 function goCharge() {
   const charge = routeCharges.value.find((row) => row.id === selectedChargeId.value) || routeCharges.value[0]
   if (!charge) return
+  if (charge.status === 'cancelled') {
+    uni.showToast({ title: '该槽已作废', icon: 'none' })
+    return
+  }
+  if (charge.status === 'pending_release') {
+    uni.showToast({ title: '请先在 Web 下发后再执行', icon: 'none' })
+    return
+  }
   const step = firstOpenStep(charge, user.value)
   if (!step) {
     uni.navigateTo({ url: `/pages/batch-order/detail?id=${charge.id}` })
@@ -708,7 +725,7 @@ function addCharge() {
   try {
     const created = addRouteCharge(orderId.value, selectedStageId.value)
     selectedChargeId.value = created.id
-    uni.showToast({ title: '已再开一槽', icon: 'none' })
+    uni.showToast({ title: '已再开一槽，请到 Web 下发', icon: 'none' })
     reload()
     selectedChargeId.value = created.id
   } catch (error) {
@@ -892,6 +909,16 @@ function finish() {
 
 .step.locked {
   opacity: 0.72;
+}
+
+.step-cancelled {
+  opacity: 0.55;
+}
+
+.step-cancelled .step-name,
+.step-cancelled .step-state,
+.step-cancelled .step-meta {
+  color: #86909c;
 }
 
 .lock-tip {

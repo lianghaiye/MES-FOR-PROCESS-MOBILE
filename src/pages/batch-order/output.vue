@@ -18,7 +18,7 @@
       <text class="field-label">处理方式</text>
       <view class="chips">
         <view
-          v-for="opt in dispositionOptions(output)"
+          v-for="opt in dispositionOptions()"
           :key="opt.value"
           class="chip"
           :class="{ active: draftOf(output).disposition === opt.value }"
@@ -28,19 +28,81 @@
         </view>
       </view>
 
-      <text class="field-label">位置</text>
-      <view v-if="!placesOf(output).length" class="hint">没有可选的{{ placeHint(draftOf(output).disposition) }}</view>
-      <view v-else class="chips">
-        <view
-          v-for="place in placesOf(output)"
-          :key="place.id"
-          class="chip"
-          :class="{ active: draftOf(output).locationId === place.id }"
-          @tap="draftOf(output).locationId = place.id"
-        >
-          {{ place.name }}
+      <template v-if="showsDestination(draftOf(output).disposition)">
+        <text class="field-label">去向类型</text>
+        <view class="chips">
+          <view
+            v-for="opt in kindOptions(draftOf(output).disposition)"
+            :key="opt.value"
+            class="chip"
+            :class="{ active: draftOf(output).destinationKind === opt.value }"
+            @tap="setDestinationKind(output, opt.value)"
+          >
+            {{ opt.label }}
+          </view>
         </view>
-      </view>
+
+        <text class="field-label">
+          去向明细
+          <text v-if="isStockKind(draftOf(output).destinationKind)" class="field-opt">
+            {{ locationRequired(draftOf(output).disposition) ? '必填' : '选填' }}
+          </text>
+        </text>
+        <!-- 本步设备在制：只读 -->
+        <view v-if="draftOf(output).destinationKind === DEST.STEP_WIP" class="chips">
+          <view v-if="stepEquipOpt" class="chip active locked">{{ stepEquipOpt.label }}</view>
+          <text v-else class="hint">本步未指定设备</text>
+        </view>
+        <!-- 其他设备：搜索选择，避免设备过多时芯片铺满 -->
+        <view
+          v-else-if="draftOf(output).destinationKind === DEST.OTHER_EQUIP"
+          class="picker-input"
+          @tap="openEquipmentPicker(output)"
+        >
+          <text :class="{ placeholder: !draftOf(output).equipmentId }">
+            {{ equipmentLabelOf(output) || '搜索选择设备' }}
+          </text>
+          <text class="picker-arrow">选择</text>
+        </view>
+        <!-- 本单阶段（回用） -->
+        <template v-else-if="draftOf(output).destinationKind === DEST.ORDER_STEP">
+          <view class="chips">
+            <view
+              v-for="opt in holdStepOptions"
+              :key="opt.value"
+              class="chip"
+              :class="{ active: Number(draftOf(output).holdStepNo) === Number(opt.value) }"
+              @tap="setHoldStep(output, opt.value)"
+            >
+              {{ opt.label }}
+            </view>
+          </view>
+          <text class="hint">设备（可改）</text>
+          <view class="picker-input" @tap="openEquipmentPicker(output)">
+            <text :class="{ placeholder: !draftOf(output).equipmentId }">
+              {{ equipmentLabelOf(output) || '搜索选择设备' }}
+            </text>
+            <text class="picker-arrow">选择</text>
+          </view>
+        </template>
+        <!-- 仓库 / 储罐：搜索选择，避免库位过多时芯片铺满 -->
+        <view
+          v-else-if="isStockKind(draftOf(output).destinationKind)"
+          class="picker-input"
+          @tap="openLocationPicker(output)"
+        >
+          <text :class="{ placeholder: !draftOf(output).locationId }">
+            {{
+              locationLabelOf(output) ||
+              (draftOf(output).destinationKind === DEST.STOCK_TANK
+                ? '搜索选择储罐'
+                : '搜索选择仓库')
+            }}
+          </text>
+          <text class="picker-arrow">选择</text>
+        </view>
+      </template>
+      <text v-else class="hint dest-skip">该处理方式无需去向</text>
 
       <text class="field-label">实际产出</text>
       <input v-model="draftOf(output).qty" class="input" type="digit" placeholder="本次实产" />
@@ -116,26 +178,64 @@
       @close="spawnOpen = false"
       @done="onSpawned"
     />
+    <SelectEquipmentSheet
+      v-model:open="equipmentPickerOpen"
+      :model-value="equipmentPickerId"
+      title="选择去向设备"
+      @confirm="onEquipmentPicked"
+    />
+    <SelectLocationSheet
+      v-model:open="locationPickerOpen"
+      :model-value="locationPickerId"
+      :title="locationPickerTitle"
+      :options="locationPickerOptions"
+      :allow-clear="locationPickerAllowClear"
+      :empty-label="locationPickerEmptyLabel"
+      @confirm="onLocationPicked"
+    />
   </view>
 </template>
 
 <script setup>
 import { reactive, ref, computed } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
+import SelectEquipmentSheet from '@/components/SelectEquipmentSheet.vue'
+import SelectLocationSheet from '@/components/SelectLocationSheet.vue'
 import SpawnDownstreamSheet from '@/components/SpawnDownstreamSheet.vue'
-import { getOrder, listOutputLocations, outputSpawnView, postedSpawnState, postOutput } from '@/store/batchOrderStore'
+import {
+  getOrder,
+  listAllOrders,
+  listOutputLocations,
+  outputSpawnView,
+  postedSpawnState,
+  postOutput,
+} from '@/store/batchOrderStore'
 import { getQcById } from '@/utils/qcTaskBridge'
 import { canMergeSpawnOutputs, intersectDownstreamFormulaIds } from '@/utils/downstreamSpawn'
 import {
-  defaultOutputDisposition,
-  defaultOutputLocation,
+  createsOutputBatchDisposition,
   isStockOutputDisposition,
   OUTPUT_DISPOSITION_LABEL,
   outputDispositionOptions,
   outputExpectedQty,
+  resolveOutputDispositionDefault,
 } from '@/utils/batchExecution'
+import {
+  OUTPUT_DESTINATION_KIND,
+  applyOutputDestinationKind,
+  formatOutputDestinationText,
+  initOutputDestinationDraft,
+  isStockDestinationKind,
+  listOutputDestinationKindOptions,
+  listOutputHoldStepOptions,
+  outputDestinationRequiresLocation,
+  stepEquipmentOption,
+} from '@/utils/outputDestination'
+import { deviceLabelById } from '@/mock/stepEquipment'
 import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
+
+const DEST = OUTPUT_DESTINATION_KIND
 
 const orderId = ref('')
 const stepNo = ref(1)
@@ -146,6 +246,16 @@ const saving = ref(false)
 const selectedIds = ref([])
 const spawnOpen = ref(false)
 const spawnRecords = ref([])
+const equipmentPickerOpen = ref(false)
+const equipmentPickerOutputId = ref('')
+const equipmentPickerId = ref('')
+const locationPickerOpen = ref(false)
+const locationPickerOutputId = ref('')
+const locationPickerId = ref('')
+const locationPickerOptions = ref([])
+const locationPickerTitle = ref('选择位置')
+const locationPickerEmptyLabel = ref('位置')
+const locationPickerAllowClear = ref(true)
 
 const step = computed(() => order.value?.steps?.find((row) => row.stepNo === Number(stepNo.value)) || null)
 const visibleOutputs = computed(() => {
@@ -160,6 +270,11 @@ onLoad((query) => {
   outputId.value = query.outputId || ''
 })
 
+const holdStepOptions = computed(() => listOutputHoldStepOptions(order.value))
+const stepEquipOpt = computed(() =>
+  stepEquipmentOption(order.value, stepNo.value),
+)
+
 onShow(() => {
   if (!isLoggedIn()) {
     uni.reLaunch({ url: '/pages/login/index' })
@@ -169,23 +284,41 @@ onShow(() => {
   visibleOutputs.value.forEach((output) => {
     if (draft[output.id]) return
     const spawn = outputSpawnView(output)
-    const disposition = defaultOutputDisposition(output.role, output.itemName, {
-      ...output,
-      downstreamSpawnEnabled: spawn.enabled,
-      downstreamFormulaIds: (spawn.choices || []).map((c) => c.id),
+    const disposition = resolveOutputDispositionDefault({
+      role: output.role,
+      itemName: output.itemName,
+      output: {
+        ...output,
+        itemId: output.itemId,
+        downstreamSpawnEnabled: spawn.enabled,
+        downstreamFormulaIds: (spawn.choices || []).map((c) => c.id),
+      },
+      order: order.value,
+      orders: listAllOrders(),
     })
     const locked = Boolean(output.assayLocked) || (output.assayScopes || []).includes('成品检')
     const completed = completedAssay(output)
-    const places = listOutputLocations(disposition)
+    const dest = createsOutputBatchDisposition(disposition)
+      ? initOutputDestinationDraft({
+          order: order.value,
+          stepNo: stepNo.value,
+          disposition,
+          locations: listOutputLocations(disposition),
+        })
+      : {
+          destinationKind: '',
+          equipmentId: '',
+          locationId: '',
+          holdStepNo: null,
+        }
     draft[output.id] = {
-      // 与 Web 一致：本次实产默认空，须现场填写
       qty: '',
       disposition,
-      locationId: defaultOutputLocation(places, {
-        disposition,
-        role: output.role,
-        itemName: output.itemName,
-      }),
+      destinationKind: dest.destinationKind || '',
+      equipmentId: dest.equipmentId || '',
+      locationId: dest.locationId || '',
+      holdStepNo: dest.holdStepNo ?? null,
+      destinationEquipTouched: false,
       content: completed.content || '',
       startAssay: locked,
       assayHardGate: locked ? output.assayHardGate !== false : true,
@@ -199,7 +332,10 @@ function draftOf(output) {
     draft[output.id] || {
       qty: '',
       disposition: '',
+      destinationKind: '',
+      equipmentId: '',
       locationId: '',
+      holdStepNo: null,
       startAssay: false,
       assayHardGate: true,
     }
@@ -240,15 +376,22 @@ function postedQtyText(output) {
 
 function wayText(row) {
   const way = OUTPUT_DISPOSITION_LABEL[row.disposition] || '已登记'
-  return row.locationName ? `${way} · ${row.locationName}` : way
+  const dest = formatOutputDestinationText({
+    locationId: row.locationId,
+    locationName: row.locationName,
+    equipmentId: row.equipmentId,
+    holdStepNo: row.holdStepNo,
+    order: order.value,
+  })
+  return dest ? `${way} · ${dest}` : way
 }
 
 function roleText(role) {
   return { main: '主产品', co: '联产品', by: '副产品', recycle: '回收料', waste: '废弃物' }[role] || '产出'
 }
 
-function dispositionOptions(output) {
-  return outputDispositionOptions(output)
+function dispositionOptions() {
+  return outputDispositionOptions()
 }
 
 function assayRecords(output) {
@@ -318,29 +461,127 @@ function onSpawned() {
   order.value = getOrder(orderId.value)
 }
 
-function placesOf(output) {
-  return listOutputLocations(draftOf(output).disposition)
+function showsDestination(disposition) {
+  return createsOutputBatchDisposition(disposition)
 }
 
-function placeHint(disposition) {
-  if (disposition === 'hold_feed') return '下游待投位置'
-  if (disposition === 'tank') return '储罐'
-  if (disposition === 'warehouse') return '仓库'
-  if (disposition === 'reuse') return '回流位置'
-  return '位置'
+function kindOptions(disposition) {
+  return listOutputDestinationKindOptions(disposition)
+}
+
+function isStockKind(kind) {
+  return isStockDestinationKind(kind)
+}
+
+function locationRequired(disposition) {
+  return outputDestinationRequiresLocation(disposition)
+}
+
+function placesOf(output) {
+  const row = draftOf(output)
+  return listOutputLocations(row.disposition, { destinationKind: row.destinationKind })
+}
+
+function syncDestinationFields(output) {
+  const row = draftOf(output)
+  const tmp = {
+    destinationKind: row.destinationKind,
+    disposition: row.disposition,
+    stepNo: stepNo.value,
+    equipmentId: row.equipmentId,
+    locationId: row.locationId,
+    holdStepNo: row.holdStepNo,
+    destinationEquipTouched: row.destinationEquipTouched,
+  }
+  applyOutputDestinationKind(
+    tmp,
+    order.value,
+    listOutputLocations(row.disposition, { destinationKind: row.destinationKind }),
+  )
+  row.equipmentId = tmp.equipmentId || ''
+  row.locationId = tmp.locationId || ''
+  row.holdStepNo = tmp.holdStepNo
 }
 
 function setDisposition(output, value) {
   const row = draftOf(output)
   row.disposition = value
-  const places = listOutputLocations(value)
-  if (!places.some((placeRow) => placeRow.id === row.locationId)) {
-    row.locationId = defaultOutputLocation(places, {
-      disposition: value,
-      role: output.role,
-      itemName: output.itemName,
-    })
+  row.destinationEquipTouched = false
+  if (!createsOutputBatchDisposition(value)) {
+    row.destinationKind = ''
+    row.equipmentId = ''
+    row.locationId = ''
+    row.holdStepNo = null
+    return
   }
+  const dest = initOutputDestinationDraft({
+    order: order.value,
+    stepNo: stepNo.value,
+    disposition: value,
+    locations: listOutputLocations(value),
+  })
+  row.destinationKind = dest.destinationKind
+  row.equipmentId = dest.equipmentId || ''
+  row.locationId = dest.locationId || ''
+  row.holdStepNo = dest.holdStepNo
+}
+
+function setDestinationKind(output, kind) {
+  const row = draftOf(output)
+  row.destinationKind = kind
+  row.destinationEquipTouched = false
+  syncDestinationFields(output)
+}
+
+function equipmentLabelOf(output) {
+  const id = draftOf(output).equipmentId
+  return id ? deviceLabelById(id) : ''
+}
+
+function openEquipmentPicker(output) {
+  equipmentPickerOutputId.value = output.id
+  equipmentPickerId.value = draftOf(output).equipmentId || ''
+  equipmentPickerOpen.value = true
+}
+
+function onEquipmentPicked(equipmentId) {
+  const output = visibleOutputs.value.find((row) => row.id === equipmentPickerOutputId.value)
+  if (!output) return
+  const row = draftOf(output)
+  row.equipmentId = String(equipmentId || '').trim()
+  row.destinationEquipTouched = true
+}
+
+function setHoldStep(output, step) {
+  const row = draftOf(output)
+  row.holdStepNo = Number(row.holdStepNo) === Number(step) ? null : Number(step)
+  row.destinationEquipTouched = false
+  syncDestinationFields(output)
+}
+
+function locationLabelOf(output) {
+  const id = draftOf(output).locationId
+  if (!id) return ''
+  const hit = placesOf(output).find((row) => row.id === id)
+  return hit?.name || id
+}
+
+function openLocationPicker(output) {
+  const row = draftOf(output)
+  const isTank = row.destinationKind === DEST.STOCK_TANK
+  locationPickerOutputId.value = output.id
+  locationPickerId.value = row.locationId || ''
+  locationPickerOptions.value = placesOf(output)
+  locationPickerTitle.value = isTank ? '选择储罐' : '选择仓库'
+  locationPickerEmptyLabel.value = isTank ? '储罐' : '仓库'
+  locationPickerAllowClear.value = !locationRequired(row.disposition)
+  locationPickerOpen.value = true
+}
+
+function onLocationPicked(locationId) {
+  const output = visibleOutputs.value.find((row) => row.id === locationPickerOutputId.value)
+  if (!output) return
+  draftOf(output).locationId = String(locationId || '').trim()
 }
 
 function expectedText(output) {
@@ -357,16 +598,22 @@ function submit() {
     if (!orderVisibleToUser(order.value, user) || !canOperateStep(step.value, user)) {
       throw new Error('非本岗阶段，不可产出过账')
     }
-    const rows = visibleOutputs.value.map((output) => ({
-      outputId: output.id,
-      qty: draftOf(output).qty,
-      disposition: draftOf(output).disposition,
-      locationId: draftOf(output).locationId,
-      content: draftOf(output).content,
-      startAssay: draftOf(output).startAssay,
-      assayHardGate: draftOf(output).assayHardGate,
-      forceNew: draftOf(output).forceNew,
-    }))
+    const rows = visibleOutputs.value.map((output) => {
+      const d = draftOf(output)
+      return {
+        outputId: output.id,
+        qty: d.qty,
+        disposition: d.disposition,
+        destinationKind: d.destinationKind,
+        locationId: d.locationId,
+        equipmentId: d.equipmentId,
+        holdStepNo: d.holdStepNo,
+        content: d.content,
+        startAssay: d.startAssay,
+        assayHardGate: d.assayHardGate,
+        forceNew: d.forceNew,
+      }
+    })
     if (!rows.length) throw new Error('请从本步选择要登记的产出')
     const result = postOutput(orderId.value, stepNo.value, rows, user?.displayName || '')
     if (result.qcNotes?.length) {
@@ -489,6 +736,13 @@ function submit() {
   font-size: 26rpx;
 }
 
+.field-opt {
+  margin-left: 8rpx;
+  color: $text-secondary;
+  font-size: 22rpx;
+  font-weight: 400;
+}
+
 .chips {
   display: flex;
   flex-wrap: wrap;
@@ -508,6 +762,14 @@ function submit() {
   background: rgba(48, 112, 104, 0.12);
   color: $primary;
   font-weight: 600;
+}
+
+.chip.locked {
+  opacity: 0.9;
+}
+
+.dest-skip {
+  margin-top: 16rpx;
 }
 
 .assay-row {
@@ -551,6 +813,31 @@ function submit() {
   padding: 0 20rpx;
   background: $bg-page;
   border-radius: 12rpx;
+}
+
+.picker-input {
+  margin-top: 12rpx;
+  min-height: 72rpx;
+  padding: 0 20rpx;
+  background: $bg-page;
+  border-radius: 12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  box-sizing: border-box;
+  font-size: 28rpx;
+  color: $text-primary;
+}
+
+.picker-input .placeholder {
+  color: #86909c;
+}
+
+.picker-arrow {
+  flex-shrink: 0;
+  color: $primary;
+  font-size: 26rpx;
 }
 
 .btn {
