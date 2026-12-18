@@ -38,11 +38,14 @@ import {
   listUnplannedItemOptions,
   normalizeFeedDeductMode,
   normalizeFeedSource,
+  hydrateOrderStepQcFromTasks,
   nowStamp,
   planFeedFifoAllocations,
+  syncStepQcRecordFromTask,
   todayStamp,
 } from '@/utils/batchExecution'
 import { filterOutputLocations } from '@/utils/outputDestination'
+import { ensureStepAssaySchemes } from '@/utils/qcProcessConfig'
 import { canSeeAllOrders, filterOrdersForUser, firstOperableOpenStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import {
   chargeSegmentOpen,
@@ -157,10 +160,20 @@ function ensureDemoExtras() {
           hit.outputs = Array.isArray(seedStep.outputs) ? JSON.parse(JSON.stringify(seedStep.outputs)) : []
           changed = true
         }
-        if (!Array.isArray(hit.assaySchemes)) {
+        // 路线种子曾误写空数组；有方案时补齐，空则仍回落工序默认
+        if (
+          !Array.isArray(hit.assaySchemes) ||
+          (hit.assaySchemes.length === 0 &&
+            Array.isArray(seedStep.assaySchemes) &&
+            seedStep.assaySchemes.length > 0)
+        ) {
           hit.assaySchemes = Array.isArray(seedStep.assaySchemes)
             ? JSON.parse(JSON.stringify(seedStep.assaySchemes))
             : []
+          changed = true
+        }
+        if (!hit.processName && (seedStep.processName || seedStep.name)) {
+          hit.processName = seedStep.processName || seedStep.name
           changed = true
         }
         if (!hit.name && seedStep.name) {
@@ -251,6 +264,15 @@ function ensureDemoExtras() {
     state.branchHandleMode = seed.branchHandleMode || 'both'
     changed = true
   }
+  // 补齐过程化验方案（压滤等：Web 有工序化验、种子曾误写空数组）
+  ;(state.orders || []).forEach((order) => {
+    ;(order.steps || []).forEach((step) => {
+      const before = Array.isArray(step.assaySchemes) ? step.assaySchemes.length : -1
+      ensureStepAssaySchemes(step)
+      const after = Array.isArray(step.assaySchemes) ? step.assaySchemes.length : 0
+      if (after !== before && after > 0) changed = true
+    })
+  })
   if (changed) persist()
   ensureDemoFinishedOutputQc()
 }
@@ -329,7 +351,8 @@ export function listAllOrders() {
 }
 
 export function getOrder(id) {
-  return ensure().orders.find((row) => row.id === id) || null
+  const order = ensure().orders.find((row) => row.id === id) || null
+  return order ? hydrateOrderStepQcFromTasks(order) : null
 }
 
 /** 详情入口：本岗不可见则返回 null */
@@ -749,6 +772,17 @@ function existingOutputAssayId(order, posted) {
     return Boolean(row.taskId)
   })
   return hit?.taskId || ''
+}
+
+/** 过程检完成后回写步骤检单状态（对齐 Web syncBatchStepQcFromTask） */
+export function syncProcessAssayToBatch(task) {
+  if (!task || task.sourceType !== 'batch_instruction') return null
+  const state = ensure()
+  const order = (state.orders || []).find((row) => row.id === task.sourceDocId) || null
+  if (!order) return null
+  if (!syncStepQcRecordFromTask(order, task)) return null
+  persist()
+  return order
 }
 
 /** 成品检完成后，把实测含量回填到仍待补的产出批次 */

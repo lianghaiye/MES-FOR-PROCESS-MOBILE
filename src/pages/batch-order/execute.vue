@@ -47,7 +47,8 @@
       <text v-else-if="operable && !confirmed" class="hint">还没有实绩，可多次录入</text>
     </view>
 
-    <view v-if="feedLines.length || canFeed" class="card">
+    <!-- 本步无计划/计划外投料行时不展示整块，避免空卡片 -->
+    <view v-if="feedLines.length" class="card">
       <text class="section">本步投料</text>
       <view v-for="line in feedLines" :key="line.id" class="line">
         <view class="step-head">
@@ -112,16 +113,12 @@
 
     <view v-if="assaySchemes.length" class="card">
       <text class="section">过程化验</text>
-      <text class="hint">
-        对齐 Web：按方案发起检单再录入。硬门禁未合格不能确认本步；不合格可直接再发起。
-      </text>
       <view v-for="scheme in assaySchemes" :key="scheme.id" class="assay-row">
         <view class="assay-main">
-          <text class="assay-name">{{ scheme.name }}</text>
-          <text class="assay-meta">
-            {{ scheme.assayType }} · {{ scheme.hardGate ? '硬门禁' : '只记录' }} ·
-            <text :style="{ color: statusColor(schemeStatus(scheme)) }">{{ schemeStatus(scheme) }}</text>
-          </text>
+          <view class="assay-name-row">
+            <text class="assay-name">{{ scheme.name }}</text>
+            <StatusTag :text="scheme.hardGate ? '硬门禁' : '只记录'" />
+          </view>
           <view v-if="schemeRecords(scheme).length" class="assay-sheets">
             <view
               v-for="record in schemeRecords(scheme)"
@@ -149,7 +146,7 @@
             </view>
           </view>
         </view>
-        <view v-if="!confirmed && operable" class="actions">
+        <view v-if="!confirmed && operable && canStartAssay(scheme)" class="actions">
           <button class="btn-sm" size="mini" @tap="goAssay(scheme)">
             {{ schemeActionText(scheme) }}
           </button>
@@ -223,9 +220,12 @@
       <text class="hint">登记产出时勾选发起。这里只看结果，点开进入质检单详情。</text>
       <view v-for="group in outputAssayGroups" :key="group.key" class="assay-row">
         <view class="assay-main">
-          <text class="assay-name">{{ group.name }}</text>
+          <view class="assay-name-row">
+            <text class="assay-name">{{ group.name }}</text>
+            <StatusTag :text="group.hardGate ? '硬门禁' : '只记录'" />
+          </view>
           <text class="assay-meta">
-            成品检 · {{ group.hardGate ? '硬门禁' : '只记录' }} ·
+            成品检 ·
             <text :style="{ color: statusColor(group.statusText) }">{{ group.statusText }}</text>
           </text>
           <view class="assay-sheets">
@@ -306,11 +306,11 @@ import {
   pendingRecordForScheme,
   referenceText,
   round3,
-  schemeStatusText,
   stepConfirmErrors,
 } from '@/utils/batchExecution'
 import { canOperateStep, orderVisibleToUser, stepPositionNames } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
+import { stepAssaySchemes } from '@/utils/qcProcessConfig'
 
 const orderId = ref('')
 const stepNo = ref(1)
@@ -348,7 +348,7 @@ const gateText = computed(() => (step.value ? gateLabel(step.value.releaseMode) 
 const feedLines = computed(() =>
   (order.value?.feedLines || []).filter((line) => Number(line.stepNo) === Number(stepNo.value)),
 )
-const assaySchemes = computed(() => step.value?.assaySchemes || [])
+const assaySchemes = computed(() => stepAssaySchemes(step.value))
 const paramHistory = computed(() =>
   (order.value?.paramActuals || []).filter((row) => row.stepNo === Number(stepNo.value)),
 )
@@ -416,20 +416,26 @@ function linePosted(line) {
   return (order.value?.feeds || []).some((feed) => feed.lineId === line.id && feed.stepNo === line.stepNo)
 }
 
-function schemeStatus(scheme) {
-  return schemeStatusText(order.value, stepNo.value, scheme)
-}
-
 function schemeLatest(scheme) {
   return latestRecordForScheme(order.value, stepNo.value, scheme.id)
 }
 
+function hasPendingAssay(scheme) {
+  return Boolean(pendingRecordForScheme(order.value, stepNo.value, scheme.id))
+}
+
+/** 生产岗只发起检单；录入在质检任务模块（化验员） */
+function canStartAssay(scheme) {
+  if (hasPendingAssay(scheme)) return false
+  const last = schemeLatest(scheme)
+  if (!last) return true
+  if (last.qcStatus !== '已完成') return false
+  return scheme.allowMultiple !== false
+}
+
 function schemeActionText(scheme) {
-  const pending = pendingRecordForScheme(order.value, stepNo.value, scheme.id)
-  if (pending) return '去录入'
   const last = schemeLatest(scheme)
   if (!last) return '发起'
-  if (last.qcStatus !== '已完成') return '继续'
   return '再发起'
 }
 
@@ -449,10 +455,14 @@ function schemeRecords(scheme) {
 }
 
 function openAssayRecord(scheme, record) {
-  if (!record) return
-  const view = record.qcStatus === '已完成' ? '&view=1' : ''
+  if (!record?.taskId) {
+    uni.showToast({ title: '检单不存在', icon: 'none' })
+    return
+  }
+  // 批次侧只读查看；录入在质检任务模块
+  const scope = encodeURIComponent('生产过程检')
   uni.navigateTo({
-    url: `/pages/batch-order/assay?id=${orderId.value}&stepNo=${stepNo.value}&schemeId=${scheme.id}&recordId=${record.id}${view}`,
+    url: `/pages/qc-task/detail?id=${record.taskId}&bizScope=${scope}&from=batch`,
   })
 }
 
@@ -678,11 +688,18 @@ function goAssay(scheme) {
     uni.showToast({ title: error.message, icon: 'none' })
     return
   }
-  const pending = pendingRecordForScheme(order.value, stepNo.value, scheme.id)
-  const query = pending
-    ? `id=${orderId.value}&stepNo=${stepNo.value}&schemeId=${scheme.id}&recordId=${pending.id}`
-    : `id=${orderId.value}&stepNo=${stepNo.value}&schemeId=${scheme.id}`
-  uni.navigateTo({ url: `/pages/batch-order/assay?${query}` })
+  if (hasPendingAssay(scheme)) {
+    uni.showToast({ title: '已有待检单，请勿重复发起', icon: 'none' })
+    return
+  }
+  if (!canStartAssay(scheme)) {
+    uni.showToast({ title: '当前不可再发起', icon: 'none' })
+    return
+  }
+  // 生产岗：只填取样位置并发起检单，不进入录入
+  uni.navigateTo({
+    url: `/pages/batch-order/assay?id=${orderId.value}&stepNo=${stepNo.value}&schemeId=${scheme.id}`,
+  })
 }
 
 function goFeed(line) {
@@ -925,8 +942,14 @@ function goConfirmPage() {
   min-width: 0;
 }
 
+.assay-name-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+
 .assay-name {
-  display: block;
   font-size: 28rpx;
   font-weight: 600;
   color: $text-primary;
@@ -938,6 +961,7 @@ function goConfirmPage() {
   font-size: 24rpx;
   color: $text-secondary;
 }
+
 
 .tone-pass {
   color: #389e0d;
@@ -959,7 +983,7 @@ function goConfirmPage() {
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
-  min-height: 72rpx;
+  min-height: 64rpx;
   margin-top: 8rpx;
   padding: 8rpx 0;
 }
@@ -1183,8 +1207,8 @@ function goConfirmPage() {
 
 .btn {
   margin-top: 16rpx;
-  height: 80rpx;
-  line-height: 80rpx;
+  height: 64rpx;
+  line-height: 64rpx;
 }
 
 .btn.secondary {
@@ -1205,6 +1229,8 @@ function goConfirmPage() {
 
 .btn-sm {
   margin-top: 0;
+  height: 64rpx;
+  line-height: 64rpx;
   background: $primary;
   color: #fff;
   padding: 0 24rpx;

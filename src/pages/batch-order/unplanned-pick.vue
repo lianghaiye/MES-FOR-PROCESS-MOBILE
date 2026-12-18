@@ -241,12 +241,17 @@ function confirmItem() {
 
 .tab {
   flex: 1;
+  box-sizing: border-box;
+  height: 64rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
-  padding: 16rpx 8rpx;
+  padding: 0 8rpx;
   border-radius: 12rpx;
   font-size: 28rpx;
   color: $primary;
-  line-height: 1.3;
+  line-height: 64rpx;
 }
 
 .tab.active {
@@ -308,18 +313,23 @@ function confirmItem() {
 
 .input {
   flex: 1;
-  height: 72rpx;
+  height: 64rpx;
   margin-right: 16rpx;
   padding: 0 20rpx;
   background: $bg-page;
   border-radius: 12rpx;
   font-size: 26rpx;
+  box-sizing: border-box;
 }
 
 .btn-sm {
   margin: 0;
+  height: 64rpx;
+  line-height: 64rpx;
+  padding: 0 24rpx;
   background: $primary-light;
   color: $primary;
+  border-radius: 12rpx;
 }
 
 .item {
@@ -380,9 +390,12 @@ function confirmItem() {
 
 .btn {
   margin: 0;
+  height: 64rpx;
+  line-height: 64rpx;
   background: $primary;
   color: #fff;
   font-size: 28rpx;
+  border-radius: 12rpx;
 }
 
 .btn[disabled] {

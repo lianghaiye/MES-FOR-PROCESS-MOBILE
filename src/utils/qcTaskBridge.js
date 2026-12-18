@@ -768,6 +768,139 @@ export function submitQcInspection(id, payload = {}) {
   }
 }
 
+function pickProcessAssayTemplate(scheme = {}) {
+  const templates = loadTemplates().filter(
+    (row) => row.bizScope === '生产过程检' && row.status !== '停用',
+  )
+  if (!templates.length) return null
+  const type = String(scheme.assayType || '').trim()
+  const name = String(scheme.name || '').trim()
+  const wantRelease = type.includes('放行') || type === 'release' || name.includes('放行')
+  if (wantRelease) {
+    return (
+      templates.find((row) => row.code === 'QCT-PROC-REL-001') ||
+      templates.find((row) => String(row.name || '').includes('放行')) ||
+      templates[0]
+    )
+  }
+  if (type.includes('中控') || type === 'in_process' || name.includes('中控')) {
+    return templates.find((row) => row.code === 'QCT-PH-001') || templates[0]
+  }
+  return templates.find((row) => row.code === scheme.templateCode) || templates[0]
+}
+
+/**
+ * 工序过程化验：对齐 Web createProcessQcFromBatchStep。
+ * 按业务类型匹配过程检模板建正式检单；同方案待检中幂等复用。
+ */
+export function createProcessAssayTask({
+  orderId,
+  batchNo,
+  stepNo,
+  stepName,
+  processCode = '',
+  itemCode = '',
+  itemName = '',
+  unit = '',
+  qty = 0,
+  scheme = {},
+  sampleLocation = '',
+  operator = '',
+} = {}) {
+  ensureSharedQcDemoSeed()
+  const schemeId = String(scheme.id || '').trim()
+  if (!schemeId) return { ok: false, message: '请选择化验方案' }
+
+  const tasks = loadQcTasksRaw()
+  const pending = [...tasks].reverse().find(
+    (row) =>
+      row.sourceType === 'batch_instruction' &&
+      row.sourceDocId === orderId &&
+      Number(row.processIndex) === Number(stepNo) &&
+      String(row.assaySchemeId || '') === schemeId &&
+      row.qcStatus !== QC_TASK_STATUS.COMPLETED &&
+      row.qcStatus !== QC_TASK_STATUS.CANCELLED,
+  )
+  if (pending) {
+    return { ok: true, task: hydrateTask(pending), created: false }
+  }
+
+  if (scheme.allowMultiple === false) {
+    const done = tasks.some(
+      (row) =>
+        row.sourceType === 'batch_instruction' &&
+        row.sourceDocId === orderId &&
+        Number(row.processIndex) === Number(stepNo) &&
+        String(row.assaySchemeId || '') === schemeId &&
+        row.qcStatus === QC_TASK_STATUS.COMPLETED,
+    )
+    if (done) return { ok: false, message: `「${scheme.name || '该方案'}」不允许重复发起` }
+  }
+
+  const template = pickProcessAssayTemplate(scheme)
+  if (!template) return { ok: false, message: '未匹配到可用的生产过程检模板' }
+
+  const now = formatNow()
+  const id = `qc-proc-${orderId}-${stepNo}-${schemeId}-${Date.now()}`
+  const qcNo = `ZJ${now.replace(/\D/g, '').slice(0, 14)}`
+  const planned = Number(qty) > 0 ? Number(qty) : 1
+  const inspectQty = Math.max(0.1, Number((planned * 0.01).toFixed(3)))
+  const hardGate = Boolean(scheme.hardGate || scheme.gateMode === 'hard')
+  const task = {
+    id,
+    qcNo,
+    bizScope: '生产过程检',
+    qcStatus: QC_TASK_STATUS.PENDING,
+    qcResult: '',
+    sourceType: 'batch_instruction',
+    sourceDocId: orderId,
+    sourceDocNo: batchNo || '',
+    batchNo: batchNo || '',
+    workOrderNo: batchNo || '',
+    processCode: processCode || '',
+    processName: stepName || '',
+    processIndex: Number(stepNo) || 0,
+    sampleLocation: String(sampleLocation || '').trim(),
+    itemCode: itemCode || '',
+    itemName: itemName || '',
+    unit: unit || 'kg',
+    scheduleQty: planned,
+    assaySchemeId: schemeId,
+    assaySchemeName: scheme.name || '',
+    assayType: scheme.assayType || '',
+    hardGate,
+    templateId: template.id,
+    templateCode: template.code,
+    templateName: template.name,
+    creator: operator || '',
+    createdAt: now,
+    updatedAt: now,
+    remark: `批次 ${batchNo || ''} · 步骤 ${stepNo} ${stepName || ''} · ${scheme.name || ''}`,
+    inspectMethod: '取样送检',
+    lineItems: [
+      {
+        id: `${id}-1`,
+        itemCode: itemCode || '',
+        itemName: itemName || '',
+        unit: unit || 'kg',
+        scheduleQty: planned,
+        receiptQty: planned,
+        inspectQty,
+        inspectMethod: '取样送检',
+        templateId: template.id,
+        templateCode: template.code,
+        templateName: template.name,
+        sheetPassRule: template.sheetPassRule || 'allPass',
+        sheetConclusionOptionItems: template.sheetConclusionOptionItems || [],
+        fieldValues: [],
+      },
+    ],
+  }
+  tasks.unshift(task)
+  saveQcTasks(tasks)
+  return { ok: true, task: hydrateTask(task), created: true }
+}
+
 /**
  * 产出登记勾选「发起产出化验」后生成成品检。
  * 同一产出行已有未终止检单时默认复用，forceNew 才再开一张。

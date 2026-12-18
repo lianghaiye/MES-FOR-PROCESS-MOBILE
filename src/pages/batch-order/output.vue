@@ -194,7 +194,7 @@
       title="选择回填工序"
       :options="holdStepPickerOptions"
       allow-clear
-      empty-label="阶段"
+      empty-label="工序"
       @confirm="onHoldStepPicked"
     />
   </view>
@@ -886,15 +886,17 @@ function submit() {
 
 .input {
   margin-top: 12rpx;
-  height: 72rpx;
+  height: 64rpx;
   padding: 0 20rpx;
   background: $bg-page;
   border-radius: 12rpx;
+  box-sizing: border-box;
 }
 
 .picker-input {
   margin-top: 12rpx;
-  min-height: 72rpx;
+  height: 64rpx;
+  min-height: 64rpx;
   padding: 0 20rpx;
   background: $bg-page;
   border-radius: 12rpx;
@@ -918,8 +920,12 @@ function submit() {
 }
 
 .btn {
+  margin-top: 16rpx;
+  height: 64rpx;
+  line-height: 64rpx;
   background: $primary;
   color: #fff;
   font-size: 28rpx;
+  border-radius: 12rpx;
 }
 </style>

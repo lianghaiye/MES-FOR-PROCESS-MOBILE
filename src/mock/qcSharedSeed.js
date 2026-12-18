@@ -4,7 +4,7 @@
  */
 
 export const SHARED_QC_DEMO_SEED_KEY = 'i_doms_shared_qc_demo_v'
-export const SHARED_QC_DEMO_SEED_VERSION = '20261207-process-2'
+export const SHARED_QC_DEMO_SEED_VERSION = '20261218-process-assay-1'
 
 const CONCLUSION_STRICT = [
   { value: '合格', result: '质检通过', locked: true, isDefault: true },
@@ -250,7 +250,11 @@ export function buildSharedQcTemplateSeed() {
       sheetPassRule: 'allPass',
       sheetConclusionOptionItems: CONCLUSION_STRICT.map((o) => ({ ...o })),
       fields: [
-        ...sysFields({ remark: false, conclusionItems: CONCLUSION_STRICT }),
+        ...sysFields({
+          methodDefault: '取样送检',
+          remark: false,
+          conclusionItems: CONCLUSION_STRICT,
+        }),
         rangeField({
           code: 'PH',
           name: '净化终点',
@@ -260,6 +264,32 @@ export function buildSharedQcTemplateSeed() {
           standardMax: 8,
           sortOrder: 10,
         }),
+      ],
+    },
+    {
+      id: 'qct-proc-rel',
+      code: 'QCT-PROC-REL-001',
+      name: '转序放行化验',
+      bizScope: '生产过程检',
+      status: '启用',
+      sheetPassRule: 'allPass',
+      sheetConclusionOptionItems: CONCLUSION_FULL.map((o) => ({ ...o })),
+      fields: [
+        ...sysFields({
+          methodDefault: '取样送检',
+          remark: true,
+          conclusionItems: CONCLUSION_FULL,
+        }),
+        {
+          code: 'REL_IDX',
+          name: '转序指标',
+          type: 'number',
+          allowDecimal: true,
+          withUnit: false,
+          required: true,
+          judgeRule: 'none',
+          sortOrder: 10,
+        },
       ],
     },
     {

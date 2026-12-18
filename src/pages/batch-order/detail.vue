@@ -952,17 +952,21 @@ function finish() {
 
 .input {
   margin: 16rpx 0;
-  height: 72rpx;
+  height: 64rpx;
   padding: 0 20rpx;
   background: $bg-page;
   border-radius: 12rpx;
+  box-sizing: border-box;
 }
 
 .btn {
   margin-top: 12rpx;
+  height: 64rpx;
+  line-height: 64rpx;
   background: $primary;
   color: #fff;
   font-size: 28rpx;
+  border-radius: 12rpx;
 }
 
 .empty {

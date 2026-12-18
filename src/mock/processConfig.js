@@ -54,6 +54,15 @@ export function getProcessById(id) {
   return ensureCache().find((p) => p.id === key) || null
 }
 
+/** 按工序名取主数据；同名多条时优先带 qcConfigs 的 */
+export function getProcessByName(name) {
+  const key = String(name || '').trim()
+  if (!key) return null
+  const list = ensureCache().filter((p) => p.name === key && p.status === '使用中')
+  if (!list.length) return null
+  return list.find((p) => Array.isArray(p.qcConfigs) && p.qcConfigs.length) || list[0]
+}
+
 export function getProcessCategories() {
   const cats = new Set(getActiveProcesses().map((p) => p.category))
   return [...cats]

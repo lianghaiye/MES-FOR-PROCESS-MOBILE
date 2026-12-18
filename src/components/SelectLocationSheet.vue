@@ -191,7 +191,7 @@ function onConfirm() {
 
 .input {
   flex: 1;
-  height: 72rpx;
+  height: 64rpx;
   padding: 0 20rpx;
   background: $bg-page;
   border-radius: 12rpx;
@@ -202,8 +202,8 @@ function onConfirm() {
 .btn-search {
   margin: 0;
   width: 140rpx;
-  height: 72rpx;
-  line-height: 72rpx;
+  height: 64rpx;
+  line-height: 64rpx;
   padding: 0;
   background: $primary;
   color: #fff;
@@ -292,8 +292,8 @@ function onConfirm() {
 .btn {
   flex: 1;
   margin: 0;
-  height: 72rpx;
-  line-height: 72rpx;
+  height: 64rpx;
+  line-height: 64rpx;
   border-radius: 12rpx;
   font-size: 28rpx;
 }

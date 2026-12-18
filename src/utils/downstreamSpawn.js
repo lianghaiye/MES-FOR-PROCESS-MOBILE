@@ -6,6 +6,7 @@
  */
 
 import { getDownstreamFormula } from '../mock/downstreamFormulas.js'
+import { resolveAssaySchemesForStep } from './qcProcessConfig.js'
 
 function round3(value) {
   const n = Number(value)
@@ -282,17 +283,26 @@ function nextBatchNo(state) {
 }
 
 function cloneSteps(formula, childId) {
-  return (formula.steps || []).map((step) => ({
-    ...step,
-    positionNames: [...(step.positionNames || [])],
-    equipmentIds: [...(step.equipmentIds || [])],
-    targets: [...(step.targets || [])],
-    assaySchemes: [...(step.assaySchemes || [])],
-    outputs: (step.outputs || []).map((output) => ({
-      ...output,
-      id: `${output.id}-${childId}`,
-    })),
-  }))
+  return (formula.steps || []).map((step) => {
+    const row = {
+      ...step,
+      processName: step.processName || step.name,
+      positionNames: [...(step.positionNames || [])],
+      equipmentIds: [...(step.equipmentIds || [])],
+      targets: [...(step.targets || [])],
+      outputs: (step.outputs || []).map((output) => ({
+        ...output,
+        id: `${output.id}-${childId}`,
+      })),
+    }
+    row.assaySchemes = resolveAssaySchemesForStep(
+      Array.isArray(step.assaySchemes) && step.assaySchemes.length
+        ? step
+        : { ...step, assaySchemes: undefined },
+      null,
+    )
+    return row
+  })
 }
 
 function applySpawnDisposition(state, output, decideDisposition, decideLocationId) {

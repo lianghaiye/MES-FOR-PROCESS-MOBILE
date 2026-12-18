@@ -3,7 +3,11 @@
     <view class="card header-card">
       <view class="header-top">
         <text class="qc-no">{{ record.qcNo }}</text>
-        <text class="biz-tag">{{ record.bizScope }}</text>
+        <view class="header-tags">
+          <text class="biz-tag">{{ record.bizScope }}</text>
+          <text v-if="record.hardGate" class="gate-tag hard">硬门禁</text>
+          <text v-else-if="record.bizScope === '生产过程检'" class="gate-tag soft">只记录</text>
+        </view>
       </view>
       <view v-for="row in headerRows" :key="row.label" class="header-row">
         <text class="header-label">{{ row.label }}</text>
@@ -201,12 +205,13 @@ import {
   suggestDispositionQty,
 } from '@/utils/qcDisposition'
 import { createInboundFromQcTask } from '@/utils/inboundBridge'
-import { syncOutputAssayToBatch } from '@/store/batchOrderStore'
+import { syncOutputAssayToBatch, syncProcessAssayToBatch } from '@/store/batchOrderStore'
 
 const record = ref(null)
 const formLines = ref([])
 const remark = ref('')
 const submitting = ref(false)
+const fromBatch = ref(false)
 const listBizScope = ref('')
 
 const planOpts = computed(() => getTreatmentPlanOptions(record.value?.bizScope))
@@ -228,6 +233,7 @@ const headerRows = computed(() => {
     return [
       { label: '批次指令', value: r.batchNo || '—' },
       { label: '工序', value: r.processName || '—' },
+      ...(r.assaySchemeName ? [{ label: '化验方案', value: r.assaySchemeName }] : []),
       { label: '取样位置', value: r.sampleLocation || '—' },
     ]
   }
@@ -469,11 +475,21 @@ function initLineForm(line) {
 }
 
 function backToQcTaskList() {
+  const pages = getCurrentPages()
+  if (fromBatch.value || record.value?.sourceType === 'batch_instruction') {
+    for (let i = pages.length - 2; i >= 0; i--) {
+      if (pages[i].route?.includes('batch-order/')) {
+        uni.navigateBack({ delta: pages.length - 1 - i })
+        return
+      }
+    }
+    uni.navigateBack({ fail: () => uni.redirectTo({ url: '/pages/batch-order/index' }) })
+    return
+  }
   const scope = listBizScope.value || record.value?.bizScope || ''
   const listUrl = scope
     ? `/pages/qc-task/list?bizScope=${encodeURIComponent(scope)}`
     : '/pages/qc-task/list'
-  const pages = getCurrentPages()
   for (let i = pages.length - 2; i >= 0; i--) {
     if (pages[i].route?.includes('qc-task/list')) {
       uni.navigateBack({ delta: pages.length - 1 - i })
@@ -485,6 +501,7 @@ function backToQcTaskList() {
 
 onLoad((query) => {
   listBizScope.value = decodeURIComponent(query.bizScope || '')
+  fromBatch.value = query.from === 'batch'
   const started = startQcInspection(query.id, { entryChannel: 'miniprogram' })
   const r = started.ok ? started.task : getQcById(query.id)
   if (!r || r.qcStatus !== '待质检') {
@@ -515,6 +532,9 @@ function handleSubmit() {
   }
   if (result.task?.sourceType === 'batch_output') {
     syncOutputAssayToBatch(result.task)
+  }
+  if (result.task?.sourceType === 'batch_instruction') {
+    syncProcessAssayToBatch(result.task)
   }
   if (showAutoInbound.value && autoCreateInbound.value) {
     const inbound = createInboundFromQcTask(result.task)
@@ -566,6 +586,14 @@ function handleSubmit() {
   gap: 16rpx;
 }
 
+.header-tags {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8rpx;
+  flex-shrink: 0;
+}
+
 .biz-tag {
   flex-shrink: 0;
   max-width: 220rpx;
@@ -576,6 +604,26 @@ function handleSubmit() {
   background: $primary-light;
   border-radius: 8rpx;
   text-align: center;
+}
+
+.gate-tag {
+  padding: 6rpx 14rpx;
+  font-size: 22rpx;
+  line-height: 1.3;
+  border-radius: 8rpx;
+  border: 1rpx solid;
+}
+
+.gate-tag.hard {
+  color: #cf1322;
+  background: rgba(207, 19, 34, 0.1);
+  border-color: rgba(207, 19, 34, 0.35);
+}
+
+.gate-tag.soft {
+  color: #307068;
+  background: rgba(48, 112, 104, 0.1);
+  border-color: rgba(48, 112, 104, 0.35);
 }
 
 .item-meta {

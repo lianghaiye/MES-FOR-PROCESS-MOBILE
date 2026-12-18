@@ -283,9 +283,12 @@ function openChild(row) {
 }
 
 .btn {
+  height: 64rpx;
+  line-height: 64rpx;
   background: $primary;
   color: #fff;
   font-size: 28rpx;
+  border-radius: 12rpx;
 }
 
 .btn[disabled] {

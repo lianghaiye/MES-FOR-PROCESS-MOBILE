@@ -8,6 +8,8 @@ import {
 import { normalizeDownstreamSpawn } from './downstreamSpawn.js'
 import { qtyInUnit } from './productionUnit.js'
 import { routeUpstreamError } from './routeInstruction.js'
+import { ensureStepAssaySchemes, stepAssaySchemes } from './qcProcessConfig.js'
+import { createProcessAssayTask, getQcById } from './qcTaskBridge.js'
 
 export const ORDER_STATUS_LABEL = {
   pending_release: '待下发',
@@ -261,7 +263,63 @@ export function pendingRecordForScheme(order, stepNo, schemeId) {
 }
 
 export function isAssayResultPass(result) {
-  return result === '合格' || result === '让步'
+  const value = String(result || '').trim()
+  if (!value) return false
+  if (value === '质检通过' || value === '合格' || value === '让步' || value === '让步合格' || value === '让步接收') {
+    return true
+  }
+  if (value.includes('不通过') || value.includes('不合格')) return false
+  return value.includes('通过') || value.includes('合格')
+}
+
+/** 用正式检单状态回写步骤关联记录（对齐 Web syncBatchStepQcFromTask） */
+export function syncStepQcRecordFromTask(order, task) {
+  if (!order || !task || task.sourceType !== 'batch_instruction') return false
+  const stepNo = Number(task.processIndex)
+  if (!(stepNo > 0)) return false
+  const bucket = ensureStepQcBucket(order, stepNo)
+  const idx = bucket.records.findIndex((row) => String(row.taskId || '') === String(task.id || ''))
+  const patch = {
+    taskId: task.id,
+    qcNo: task.qcNo || '',
+    qcStatus: task.qcStatus || '',
+    qcResult: task.qcResult || '',
+    inspector: task.inspector || '',
+    inspectedAt: task.inspectedAt || '',
+    sampleLocation: task.sampleLocation || '',
+    schemeId: task.assaySchemeId || (idx >= 0 ? bucket.records[idx].schemeId : ''),
+    schemeName: task.assaySchemeName || (idx >= 0 ? bucket.records[idx].schemeName : ''),
+    assayType: task.assayType || (idx >= 0 ? bucket.records[idx].assayType : ''),
+    hardGate:
+      idx >= 0
+        ? Boolean(bucket.records[idx].hardGate)
+        : Boolean(task.hardGate),
+    updatedAt: task.updatedAt || task.inspectedAt || '',
+  }
+  if (idx >= 0) bucket.records[idx] = { ...bucket.records[idx], ...patch }
+  else bucket.records.push({ id: `link-${task.id}`, ...patch })
+  return true
+}
+
+/** 展示/校验前，把步骤上挂的检单状态从质检任务拉齐 */
+export function hydrateOrderStepQcFromTasks(order) {
+  if (!order) return order
+  Object.keys(order.stepQcMap || {}).forEach((key) => {
+    const records = order.stepQcMap[key]?.records
+    if (!Array.isArray(records)) return
+    records.forEach((row) => {
+      if (!row.taskId) return
+      const task = getQcById(row.taskId)
+      if (!task) return
+      row.qcNo = task.qcNo || row.qcNo
+      row.qcStatus = task.qcStatus || row.qcStatus
+      row.qcResult = task.qcResult || row.qcResult || ''
+      row.inspector = task.inspector || row.inspector || ''
+      row.inspectedAt = task.inspectedAt || row.inspectedAt || ''
+      row.sampleLocation = task.sampleLocation || row.sampleLocation || ''
+    })
+  })
+  return order
 }
 
 /** 化验公式投料：取该检验项在本步最近一张已完成检单上的实测值 */
@@ -320,7 +378,8 @@ export function judgeAssayItem(item, raw) {
 
 export function schemeStatusText(order, stepNo, scheme) {
   const pending = pendingRecordForScheme(order, stepNo, scheme.id)
-  if (pending) return '待录入'
+  // 生产侧视角：待检表示等化验员在质检任务录入，不是本岗去录
+  if (pending) return pending.qcStatus || '待质检'
   const last = latestRecordForScheme(order, stepNo, scheme.id)
   if (!last) return '未发起'
   if (last.qcStatus !== '已完成') return last.qcStatus || '进行中'
@@ -447,36 +506,65 @@ export function applySaveParams(state, { orderId, stepNo, values, operator, at }
   return order
 }
 
-/** 按方案发起过程化验检单（对齐 Web：方案 → 发起） */
+/** 按方案发起过程化验：匹配模板建正式检单，再挂到步骤（对齐 Web） */
 export function applyInitiateAssay(state, { orderId, stepNo, schemeId, sampleLocation, operator, at }) {
   const order = findOrder(state, orderId)
   assertRunning(order)
   const step = findStep(order, stepNo)
   assertStepOpen(state, order, step)
-  const scheme = (step.assaySchemes || []).find((row) => row.id === schemeId)
+  const schemes = ensureStepAssaySchemes(step)
+  const scheme = schemes.find((row) => row.id === schemeId)
   if (!scheme) throw new Error('化验方案不存在')
-  const pending = pendingRecordForScheme(order, step.stepNo, scheme.id)
-  if (pending) return { order, record: pending, reused: true }
 
-  const bucket = ensureStepQcBucket(order, step.stepNo)
-  const seq = bucket.records.length + 1
-  const record = {
-    id: `qc-${order.id}-${step.stepNo}-${scheme.id}-${Date.now()}`,
-    schemeId: scheme.id,
-    schemeName: scheme.name,
-    assayType: scheme.assayType || '中控取样',
-    hardGate: Boolean(scheme.hardGate),
-    qcNo: `ZJ${String(at || '').replace(/\D/g, '').slice(0, 12) || Date.now()}${seq}`,
-    qcStatus: '待质检',
-    qcResult: '',
-    sampleLocation: String(sampleLocation || '').trim(),
-    itemValues: [],
-    operator: operator || '',
-    createdAt: at,
-    inspectedAt: '',
+  const pending = pendingRecordForScheme(order, step.stepNo, scheme.id)
+  if (pending?.taskId) {
+    const task = getQcById(pending.taskId)
+    if (task && task.qcStatus !== '已完成' && task.qcStatus !== '已终止') {
+      syncStepQcRecordFromTask(order, task)
+      return { order, record: pending, task, reused: true }
+    }
   }
-  bucket.records.push(record)
-  return { order, record, reused: false }
+
+  const created = createProcessAssayTask({
+    orderId: order.id,
+    batchNo: order.batchNo,
+    stepNo: step.stepNo,
+    stepName: step.name,
+    processCode: step.processCode || '',
+    itemCode: order.productCode || order.itemId || '',
+    itemName: order.productName || '',
+    unit: order.unit || '',
+    qty: order.qty,
+    scheme,
+    sampleLocation,
+    operator,
+  })
+  if (!created.ok) throw new Error(created.message || '发起化验失败')
+
+  const task = created.task
+  const bucket = ensureStepQcBucket(order, step.stepNo)
+  let record = bucket.records.find((row) => String(row.taskId || '') === String(task.id || ''))
+  if (!record) {
+    record = {
+      id: `link-${task.id}`,
+      schemeId: scheme.id,
+      schemeName: scheme.name,
+      assayType: scheme.assayType || task.assayType || '',
+      hardGate: Boolean(scheme.hardGate),
+      taskId: task.id,
+      qcNo: task.qcNo || '',
+      qcStatus: task.qcStatus || '待质检',
+      qcResult: task.qcResult || '',
+      sampleLocation: task.sampleLocation || String(sampleLocation || '').trim(),
+      operator: operator || '',
+      createdAt: task.createdAt || at,
+      inspectedAt: '',
+    }
+    bucket.records.push(record)
+  } else {
+    syncStepQcRecordFromTask(order, task)
+  }
+  return { order, record, task, reused: !created.created }
 }
 
 /** 录入过程化验检单实测并出结论 */
@@ -492,7 +580,7 @@ export function applyCompleteAssay(
   const record = bucket.records.find((row) => row.id === recordId)
   if (!record) throw new Error('化验单不存在')
   if (record.qcStatus === '已完成') throw new Error('该化验单已完成')
-  const scheme = (step.assaySchemes || []).find((row) => row.id === record.schemeId)
+  const scheme = ensureStepAssaySchemes(step).find((row) => row.id === record.schemeId)
   if (!scheme) throw new Error('化验方案不存在')
 
   const itemValues = []
@@ -544,7 +632,7 @@ function assertLineCalculable(line, order, batch, step, { allowEmptyContent = fa
     throw new Error(`${batch.itemName || '该原料'}没有实测含量，不能过账`)
   }
   if (line.calcMode === 'assay' && calculated == null) {
-    const hardScheme = (step.assaySchemes || []).some((row) => row.hardGate)
+    const hardScheme = stepAssaySchemes(step).some((row) => row.hardGate)
     if (hardScheme || step.releaseMode === 'hard') {
       throw new Error('请先完成相关过程化验并录入实测，才能过账化验公式投料')
     }
@@ -859,7 +947,7 @@ export function stepConfirmErrors(order, step, options = {}) {
     }
   })
 
-  ;(step.assaySchemes || [])
+  stepAssaySchemes(step)
     .filter((scheme) => scheme.hardGate)
     .forEach((scheme) => {
       const last = latestRecordForScheme(order, step.stepNo, scheme.id)

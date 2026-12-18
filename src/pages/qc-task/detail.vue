@@ -3,7 +3,10 @@
     <view class="card">
       <view class="head">
         <text class="title">{{ record.qcNo || record.id }}</text>
-        <StatusTag :text="record.qcStatus" />
+        <view class="head-tags">
+          <StatusTag v-if="record.hardGate" text="硬门禁" />
+          <StatusTag :text="record.qcStatus" />
+        </view>
       </view>
       <view class="row"><text class="l">业务类型</text><text class="v">{{ scopeTitle }}</text></view>
       <view class="row">
@@ -154,6 +157,7 @@ const headerRows = computed(() => {
     return [
       { label: '批次指令', value: r.batchNo || '—' },
       { label: '工序', value: r.processName || '—' },
+      ...(r.assaySchemeName ? [{ label: '化验方案', value: r.assaySchemeName }] : []),
       { label: '取样位置', value: r.sampleLocation || '—' },
     ]
   }
@@ -269,7 +273,15 @@ function goInspect() {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12rpx;
   margin-bottom: 16rpx;
+}
+
+.head-tags {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-shrink: 0;
 }
 
 .title {

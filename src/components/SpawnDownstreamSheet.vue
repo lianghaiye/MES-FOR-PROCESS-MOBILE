@@ -294,9 +294,12 @@ function confirm() {
 
 .btn {
   flex: 1;
+  height: 64rpx;
+  line-height: 64rpx;
   background: $primary;
   color: #fff;
   font-size: 28rpx;
+  border-radius: 12rpx;
 }
 
 .btn.ghost {

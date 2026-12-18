@@ -166,18 +166,22 @@ function submit() {
 }
 
 .input {
-  height: 72rpx;
+  height: 64rpx;
   padding: 0 20rpx;
   background: $bg-page;
   border-radius: 12rpx;
   font-size: 28rpx;
+  box-sizing: border-box;
 }
 
 .btn {
   margin: 24rpx 0 0;
+  height: 64rpx;
+  line-height: 64rpx;
   background: $primary;
   color: #fff;
   font-size: 28rpx;
+  border-radius: 12rpx;
 }
 
 .btn[disabled] {

@@ -641,10 +641,11 @@ function goExecute(item) {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  height: 72rpx;
+  height: 64rpx;
   padding: 0 24rpx;
   background: $bg-card;
-  border-radius: 36rpx;
+  border-radius: 32rpx;
+  box-sizing: border-box;
 }
 
 .search-icon {
@@ -655,7 +656,7 @@ function goExecute(item) {
 
 .search-input {
   flex: 1;
-  height: 72rpx;
+  height: 64rpx;
   font-size: 28rpx;
   color: $text-primary;
 }
@@ -672,13 +673,17 @@ function goExecute(item) {
 }
 
 .tab {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
   margin-right: 16rpx;
-  padding: 10rpx 24rpx;
+  height: 64rpx;
+  padding: 0 24rpx;
   border-radius: 999rpx;
   background: $bg-card;
   color: $text-secondary;
   font-size: 26rpx;
+  line-height: 64rpx;
 }
 
 .tab.active {
@@ -1004,8 +1009,8 @@ function goExecute(item) {
 .btn-action {
   margin: 0;
   padding: 0 28rpx;
-  height: 56rpx;
-  line-height: 56rpx;
+  height: 64rpx;
+  line-height: 64rpx;
   background: $primary;
   color: #fff;
   font-size: 26rpx;

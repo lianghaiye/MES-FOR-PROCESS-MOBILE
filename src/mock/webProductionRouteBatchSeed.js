@@ -5,17 +5,29 @@
  * 工序名与 Web 配方阶段一致；字段按小程序执行模型裁剪。
  */
 
+import { resolveAssaySchemesForStep } from '../utils/qcProcessConfig.js'
+
 function step(stepNo, name, positionNames, extra = {}) {
-  return {
+  const row = {
     stepNo,
     name,
-    releaseMode: 'record',
+    processName: name,
+    releaseMode: extra.releaseMode || 'record',
     positionNames,
     equipmentIds: extra.equipmentIds || ['eq-d-2'],
     targets: extra.targets || [],
-    assaySchemes: [],
     outputs: extra.outputs || [],
   }
+  // 与 Web snapshotSteps 一致：配方未显式维护时回落工序默认化验
+  if (Array.isArray(extra.assaySchemes)) {
+    row.assaySchemes = extra.assaySchemes
+  } else {
+    row.assaySchemes = resolveAssaySchemesForStep(row, null)
+  }
+  if (row.assaySchemes.some((scheme) => scheme.hardGate) && !extra.releaseMode) {
+    row.releaseMode = 'hard'
+  }
+  return row
 }
 
 function feedLine(id, stepNo, itemId, itemName, baseQty, unit = 't') {

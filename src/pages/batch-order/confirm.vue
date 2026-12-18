@@ -118,6 +118,7 @@ import {
 } from '@/utils/batchExecution'
 import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
+import { stepAssaySchemes } from '@/utils/qcProcessConfig'
 
 function splitOperators(value) {
   return String(value || '')
@@ -232,7 +233,7 @@ const outputSummary = computed(() => {
     .join('；')
 })
 const assaySummary = computed(() => {
-  const schemes = step.value?.assaySchemes || []
+  const schemes = stepAssaySchemes(step.value)
   if (!schemes.length) return '本步无过程化验方案'
   const parts = schemes.map((scheme) => {
     const last = latestRecordForScheme(order.value, step.value.stepNo, scheme.id)
@@ -483,11 +484,12 @@ function submit() {
 }
 
 .input {
-  height: 72rpx;
+  height: 64rpx;
   padding: 0 20rpx;
   background: $bg-page;
   border-radius: 12rpx;
   font-size: 28rpx;
+  box-sizing: border-box;
 }
 
 .picker-input {
@@ -517,8 +519,8 @@ function submit() {
 .btn {
   flex: 1;
   margin: 0;
-  height: 88rpx;
-  line-height: 88rpx;
+  height: 64rpx;
+  line-height: 64rpx;
   border-radius: 12rpx;
   font-size: 28rpx;
 }
