@@ -59,11 +59,11 @@
       </view>
       <view class="card" @tap="onCardTap(item)">
       <view class="card-top">
-        <text class="card-batch">{{ cardInstructionNo(item) }}</text>
         <view class="title-row">
           <text class="title">{{ cardTitle(item) }}</text>
           <StatusTag :text="statusText(item)" />
         </view>
+        <text class="card-batch">{{ cardInstructionNo(item) }}</text>
         <text v-if="productLine(item)" class="sub">{{ productLine(item) }}</text>
         <view v-if="item.status === 'running'" class="facts">
           <text class="fact">{{ placeText(item) }}</text>
@@ -457,19 +457,18 @@ function orderGroupLabel(item) {
   return '指令'
 }
 
-/**
- * 卡片外分组辅文：多配方只带配方/槽次（指令号改到卡片上，且只展示子指令号）。
- * 单配方不在卡片外重复指令号。
- */
+/** 卡片外：子指令号 / 单配方指令号（分组标题保留） */
 function orderGroupHead(item, index) {
   if (index > 0 && chargeGroupKey(list.value[index - 1]) === chargeGroupKey(item)) return ''
-  if (item.instructionRole === 'charge' && item.formulaName) {
-    return `${item.formulaName} · 第 ${item.campaignSeq || 1} 槽`
+  if (item.instructionRole === 'charge') {
+    const parts = [item.batchNo]
+    if (item.formulaName) parts.push(`${item.formulaName} · 第 ${item.campaignSeq || 1} 槽`)
+    return parts.join(' · ')
   }
-  return ''
+  return item.batchNo || item.id || ''
 }
 
-/** 卡片上的指令号：有主令时只展示子指令号，不展示主令号 */
+/** 卡片内指令号：有主令时只展示子指令号 */
 function cardInstructionNo(item) {
   return item.batchNo || item.id || '—'
 }
@@ -856,7 +855,7 @@ function goExecute(item) {
 
 .card-batch {
   display: block;
-  margin-bottom: 10rpx;
+  margin-top: 8rpx;
   font-size: 24rpx;
   font-weight: 600;
   color: $primary;

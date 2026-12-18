@@ -1,5 +1,5 @@
 <template>
-  <view class="page">
+  <view class="page" :class="{ 'has-footer': showQtyFooter }">
     <view class="card">
       <text class="section">{{ pageTitle }}</text>
       <text v-if="line" class="hint">
@@ -84,27 +84,13 @@
           <text class="hint">可扣 {{ loc.qty }} {{ loc.unit }}</text>
         </view>
       </view>
-
-      <view class="card">
-        <text class="field-label">实加量</text>
-        <view class="qty-row">
-          <input v-model="actualQty" class="input qty-input" type="digit" placeholder="系统按近效期自动拆批" />
-          <text class="qty-unit">{{ qtyUnit }}</text>
-        </view>
-        <view v-if="fifoPreviewText" class="preview">
-          <text class="preview-title">将按近效先出拆为</text>
-          <text class="hint">{{ fifoPreviewText }}</text>
-        </view>
-        <text v-if="fifoPreviewError" class="warn">{{ fifoPreviewError }}</text>
-        <button class="btn" @tap="submitFifo">确认投料</button>
-      </view>
     </template>
 
     <template v-else>
       <view class="card">
         <view class="scan-row">
           <input v-model="scanText" class="input" placeholder="输入或扫描批次号" />
-          <button class="btn-sm" size="mini" @tap="scan">扫码</button>
+          <button class="btn-sm" @tap="scan">扫码</button>
         </view>
         <button class="btn ghost" @tap="matchScan">核对批次</button>
       </view>
@@ -135,16 +121,28 @@
         <text v-if="index === 0 && batch.expiryControl" class="hint">近效期优先</text>
         <text v-if="selectedId === batch.id && calcText" class="hint">计算量 {{ calcText }}</text>
       </view>
-
-      <view class="card">
-        <text class="field-label">实加量</text>
-        <view class="qty-row">
-          <input v-model="actualQty" class="input qty-input" type="digit" placeholder="可以和计算量不同" />
-          <text class="qty-unit">{{ qtyUnit }}</text>
-        </view>
-        <button class="btn" @tap="submitPick">确认投料</button>
-      </view>
     </template>
+
+    <!-- 实加量固定底部，避免批次多时滑到底才填 -->
+    <view v-if="showQtyFooter" class="qty-footer">
+      <text v-if="footerSelectedHint" class="footer-hint">{{ footerSelectedHint }}</text>
+      <view class="qty-row">
+        <text class="field-label">实加量</text>
+        <input
+          v-model="actualQty"
+          class="input qty-input"
+          type="digit"
+          :placeholder="isFifo ? '系统按近效期自动拆批' : '可以和计算量不同'"
+        />
+        <text class="qty-unit">{{ qtyUnit }}</text>
+      </view>
+      <view v-if="isFifo && fifoPreviewText" class="preview">
+        <text class="preview-title">将按近效先出拆为</text>
+        <text class="hint">{{ fifoPreviewText }}</text>
+      </view>
+      <text v-if="isFifo && fifoPreviewError" class="warn">{{ fifoPreviewError }}</text>
+      <button class="btn" @tap="isFifo ? submitFifo() : submitPick()">确认投料</button>
+    </view>
   </view>
 </template>
 
@@ -218,6 +216,18 @@ const emptyBatchText = computed(() => {
   if (feedSource.value === FEED_SOURCES.HOLD) return '本路线还没有待投的上游产出。'
   if (feedSource.value === FEED_SOURCES.RECYCLE) return '没有可投的回流批次（待回用）。'
   return '没有可投批次。待检、不合格、过期和回流批次不会出现在这里。'
+})
+const showQtyFooter = computed(() => {
+  if (isFifo.value) return Boolean(locations.value.length)
+  return Boolean(batches.value.length)
+})
+const footerSelectedHint = computed(() => {
+  if (isFifo.value) {
+    const loc = locations.value.find((row) => row.id === selectedLocationId.value)
+    return loc ? `已选库位 ${loc.name}` : '请先选择来源库位'
+  }
+  const batch = selectedBatch.value
+  return batch ? `已选批次 ${batch.batchNo}` : '请先选择批次'
 })
 
 const fifoPreview = computed(() => {
@@ -396,6 +406,30 @@ function submitFifo() {
   min-height: 100vh;
   background: $bg-page;
   padding: 24rpx 24rpx 48rpx;
+  box-sizing: border-box;
+}
+
+.page.has-footer {
+  padding-bottom: calc(360rpx + env(safe-area-inset-bottom));
+}
+
+.qty-footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  padding: 20rpx 24rpx calc(20rpx + env(safe-area-inset-bottom));
+  background: #fff;
+  border-top: 1rpx solid #e5e6eb;
+  box-shadow: 0 -8rpx 24rpx rgba(31, 35, 41, 0.06);
+}
+
+.footer-hint {
+  display: block;
+  margin-bottom: 8rpx;
+  font-size: 22rpx;
+  color: $text-secondary;
 }
 
 .card {
@@ -420,7 +454,21 @@ function submitFifo() {
 .scan-row {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: stretch;
+}
+
+.scan-row {
+  gap: 12rpx;
+}
+
+.scan-row .input {
+  margin: 0;
+}
+
+.scan-row .btn-sm {
+  margin: 0;
+  padding: 0 24rpx;
+  flex-shrink: 0;
 }
 
 .section,
@@ -451,35 +499,42 @@ function submitFifo() {
   font-size: 26rpx;
 }
 
+/* 本页控件统一 32px = 64rpx */
 .input {
   flex: 1;
-  height: 72rpx;
+  height: 64rpx;
   margin: 16rpx 16rpx 16rpx 0;
   padding: 0 20rpx;
   background: $bg-page;
   border-radius: 12rpx;
+  font-size: 26rpx;
+  box-sizing: border-box;
 }
 
 .qty-row {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  margin-top: 8rpx;
 }
 
 .qty-input {
   margin: 0;
+  flex: 1;
 }
 
 .qty-unit {
   flex-shrink: 0;
   min-width: 48rpx;
-  font-size: 28rpx;
+  font-size: 26rpx;
   color: $text-secondary;
+  line-height: 64rpx;
 }
 
 .field-label {
+  flex-shrink: 0;
   font-size: 26rpx;
+  color: $text-primary;
+  line-height: 64rpx;
 }
 
 .option-row {
@@ -514,19 +569,26 @@ function submitFifo() {
 
 .segment {
   display: flex;
+  align-items: stretch;
+  height: 64rpx;
   padding: 4rpx;
   background: #f2f3f5;
   border-radius: 12rpx;
+  box-sizing: border-box;
 }
 
 .segment-item {
   flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
-  padding: 12rpx 8rpx;
+  padding: 0 8rpx;
   border-radius: 10rpx;
-  font-size: 26rpx;
+  font-size: 24rpx;
   color: #86909c;
-  line-height: 1.3;
+  line-height: 1.2;
+  box-sizing: border-box;
 }
 
 .segment-item.active {
@@ -567,13 +629,19 @@ function submitFifo() {
 
 .btn,
 .btn-sm {
+  height: 64rpx;
+  line-height: 64rpx;
+  padding: 0 24rpx;
   background: $primary;
   color: #fff;
+  border-radius: 12rpx;
+  font-size: 26rpx;
+  box-sizing: border-box;
 }
 
 .btn {
   margin-top: 16rpx;
-  font-size: 28rpx;
+  width: 100%;
 }
 
 .ghost {

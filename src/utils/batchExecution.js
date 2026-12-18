@@ -876,12 +876,11 @@ export function stepConfirmErrors(order, step, options = {}) {
     ;(order.feedLines || [])
       .filter((line) => Number(line.stepNo) === Number(step.stepNo) && !line.unplanned)
       .forEach((line) => {
-        const posted = (order.feeds || []).some(
-          (feed) =>
-            feed.itemId === line.itemId &&
-            Number(feed.stepNo) === Number(step.stepNo) &&
-            Number(feed.qty) > 0,
-        )
+        const posted = (order.feeds || []).some((feed) => {
+          const sameLine = feed.lineId ? feed.lineId === line.id : feed.itemId === line.itemId
+          const qty = Number(feed.actualQty ?? feed.qty)
+          return sameLine && Number(feed.stepNo) === Number(step.stepNo) && qty > 0
+        })
         if (!posted) {
           errors.push(`${line.itemName || '原料'}尚未投料，请先投料再确认`)
         }
