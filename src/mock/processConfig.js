@@ -63,6 +63,24 @@ export function getProcessByName(name) {
   return list.find((p) => Array.isArray(p.qcConfigs) && p.qcConfigs.length) || list[0]
 }
 
+/** 阶段名等于工序名但 processId 已过期时，按名称找回。自定义阶段名仍用 processId。 */
+export function resolveProcessForStep(step) {
+  if (!step) return null
+  const byId = step.processId ? getProcessById(step.processId) : null
+  const stepName = String(step.name || '').trim()
+  const byStepName = stepName ? getProcessByName(stepName) : null
+  if (byStepName && (!byId || (byId.id !== byStepName.id && byId.name !== stepName))) {
+    return byStepName
+  }
+  if (byId) return byId
+  const processName = String(step.processName || '').trim()
+  if (processName && processName !== stepName) {
+    const byProcessName = getProcessByName(processName)
+    if (byProcessName) return byProcessName
+  }
+  return byStepName
+}
+
 export function getProcessCategories() {
   const cats = new Set(getActiveProcesses().map((p) => p.category))
   return [...cats]

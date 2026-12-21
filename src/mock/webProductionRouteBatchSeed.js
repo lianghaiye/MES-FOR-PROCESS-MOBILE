@@ -17,6 +17,8 @@ function step(stepNo, name, positionNames, extra = {}) {
     equipmentIds: extra.equipmentIds || ['eq-d-2'],
     targets: extra.targets || [],
     outputs: extra.outputs || [],
+    defaultOutputItemIds: extra.defaultOutputItemIds || [],
+    defaultOutputs: extra.defaultOutputs || [],
   }
   // 与 Web snapshotSteps 一致：配方未显式维护时回落工序默认化验
   if (Array.isArray(extra.assaySchemes)) {

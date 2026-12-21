@@ -499,13 +499,15 @@ export function saveParams(orderId, stepNo, values, operator) {
   return order
 }
 
-export function initiateAssay(orderId, stepNo, schemeId, sampleLocation, operator) {
+export function initiateAssay(orderId, stepNo, schemeId, sampleLocation, operator, itemId, sameLaunch = false) {
   const result = applyInitiateAssay(ensure(), {
     orderId,
     stepNo,
     schemeId,
     sampleLocation,
     operator,
+    itemId,
+    sameLaunch,
     at: stamp(),
   })
   persist()

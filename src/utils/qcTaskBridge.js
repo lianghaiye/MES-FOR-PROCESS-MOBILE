@@ -768,25 +768,43 @@ export function submitQcInspection(id, payload = {}) {
   }
 }
 
-function pickProcessAssayTemplate(scheme = {}) {
+function templateMatchesItem(template, itemCode) {
+  const code = String(itemCode || '').trim()
+  if (!code) return true
+  const objects = template?.objects || []
+  if (!objects.length) return template?.scopeType !== 'single'
+  return objects.some((obj) => String(obj.value || obj.code || '').trim() === code)
+}
+
+function pickProcessAssayTemplate(scheme = {}, itemCode = '') {
   const templates = loadTemplates().filter(
     (row) => row.bizScope === '生产过程检' && row.status !== '停用',
   )
   if (!templates.length) return null
   const type = String(scheme.assayType || '').trim()
   const name = String(scheme.name || '').trim()
+  const typed = templates.filter((row) => {
+    const assayType = String(row.assayType || '').trim()
+    if (!type) return true
+    if (assayType && assayType === type) return true
+    if (!assayType) return true
+    return false
+  })
+  const pool = typed.length ? typed : templates
+  const itemHits = pool.filter((row) => templateMatchesItem(row, itemCode))
+  const ranked = itemHits.length ? itemHits : pool
   const wantRelease = type.includes('放行') || type === 'release' || name.includes('放行')
   if (wantRelease) {
     return (
-      templates.find((row) => row.code === 'QCT-PROC-REL-001') ||
-      templates.find((row) => String(row.name || '').includes('放行')) ||
-      templates[0]
+      ranked.find((row) => row.code === 'QCT-PROC-REL-001') ||
+      ranked.find((row) => String(row.name || '').includes('放行')) ||
+      ranked[0]
     )
   }
   if (type.includes('中控') || type === 'in_process' || name.includes('中控')) {
-    return templates.find((row) => row.code === 'QCT-PH-001') || templates[0]
+    return ranked.find((row) => row.code === 'QCT-PH-001') || ranked[0]
   }
-  return templates.find((row) => row.code === scheme.templateCode) || templates[0]
+  return ranked.find((row) => row.code === scheme.templateCode) || ranked[0]
 }
 
 /**
@@ -799,6 +817,7 @@ export function createProcessAssayTask({
   stepNo,
   stepName,
   processCode = '',
+  itemId = '',
   itemCode = '',
   itemName = '',
   unit = '',
@@ -811,33 +830,39 @@ export function createProcessAssayTask({
   const schemeId = String(scheme.id || '').trim()
   if (!schemeId) return { ok: false, message: '请选择化验方案' }
 
+  const wantItem = String(itemId || itemCode || '').trim()
   const tasks = loadQcTasksRaw()
-  const pending = [...tasks].reverse().find(
-    (row) =>
-      row.sourceType === 'batch_instruction' &&
-      row.sourceDocId === orderId &&
-      Number(row.processIndex) === Number(stepNo) &&
-      String(row.assaySchemeId || '') === schemeId &&
-      row.qcStatus !== QC_TASK_STATUS.COMPLETED &&
-      row.qcStatus !== QC_TASK_STATUS.CANCELLED,
-  )
+  const pending = [...tasks].reverse().find((row) => {
+    if (row.sourceType !== 'batch_instruction') return false
+    if (row.sourceDocId !== orderId) return false
+    if (Number(row.processIndex) !== Number(stepNo)) return false
+    if (String(row.assaySchemeId || '') !== schemeId) return false
+    if (row.qcStatus === QC_TASK_STATUS.COMPLETED || row.qcStatus === QC_TASK_STATUS.CANCELLED) {
+      return false
+    }
+    if (!wantItem) return true
+    const key = String(row.itemId || row.itemCode || '').trim()
+    return !key || key === wantItem || key === String(itemCode || '')
+  })
   if (pending) {
     return { ok: true, task: hydrateTask(pending), created: false }
   }
 
   if (scheme.allowMultiple === false) {
-    const done = tasks.some(
-      (row) =>
-        row.sourceType === 'batch_instruction' &&
-        row.sourceDocId === orderId &&
-        Number(row.processIndex) === Number(stepNo) &&
-        String(row.assaySchemeId || '') === schemeId &&
-        row.qcStatus === QC_TASK_STATUS.COMPLETED,
-    )
+    const done = tasks.some((row) => {
+      if (row.sourceType !== 'batch_instruction') return false
+      if (row.sourceDocId !== orderId) return false
+      if (Number(row.processIndex) !== Number(stepNo)) return false
+      if (String(row.assaySchemeId || '') !== schemeId) return false
+      if (row.qcStatus !== QC_TASK_STATUS.COMPLETED) return false
+      if (!wantItem) return true
+      const key = String(row.itemId || row.itemCode || '').trim()
+      return !key || key === wantItem || key === String(itemCode || '')
+    })
     if (done) return { ok: false, message: `「${scheme.name || '该方案'}」不允许重复发起` }
   }
 
-  const template = pickProcessAssayTemplate(scheme)
+  const template = pickProcessAssayTemplate(scheme, itemCode)
   if (!template) return { ok: false, message: '未匹配到可用的生产过程检模板' }
 
   const now = formatNow()
@@ -861,6 +886,7 @@ export function createProcessAssayTask({
     processName: stepName || '',
     processIndex: Number(stepNo) || 0,
     sampleLocation: String(sampleLocation || '').trim(),
+    itemId: itemId || '',
     itemCode: itemCode || '',
     itemName: itemName || '',
     unit: unit || 'kg',

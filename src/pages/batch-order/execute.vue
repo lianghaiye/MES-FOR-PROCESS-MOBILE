@@ -301,6 +301,7 @@ import {
   isStepConfirmed,
   OUTPUT_DISPOSITION_LABEL,
   latestRecordForScheme,
+  latestRecordForSchemeItem,
   listFeedPostings,
   outputExpectedQty,
   pendingRecordForScheme,
@@ -311,6 +312,7 @@ import {
 import { canOperateStep, orderVisibleToUser, stepPositionNames } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 import { stepAssaySchemes } from '@/utils/qcProcessConfig'
+import { assayItemCandidatesForStep } from '@/utils/processDefaultOutputs'
 
 const orderId = ref('')
 const stepNo = ref(1)
@@ -421,16 +423,37 @@ function schemeLatest(scheme) {
 }
 
 function hasPendingAssay(scheme) {
+  const candidates = assayItemCandidatesForStep(step.value, order.value)
+  if (candidates.length > 1) {
+    return candidates.every((row) =>
+      Boolean(pendingRecordForScheme(order.value, stepNo.value, scheme.id, row.itemId)),
+    )
+  }
   return Boolean(pendingRecordForScheme(order.value, stepNo.value, scheme.id))
 }
 
 /** 生产岗只发起检单；录入在质检任务模块（化验员） */
+function schemeHasLaunch(scheme) {
+  return Boolean(schemeLatest(scheme)?.taskId)
+}
+
 function canStartAssay(scheme) {
+  if (scheme.hardGate && schemeHasLaunch(scheme)) return false
+  const candidates = assayItemCandidatesForStep(step.value, order.value)
+  const allowMultiple = scheme.allowMultiple !== false
+  const canStartItem = (itemId) => {
+    if (pendingRecordForScheme(order.value, stepNo.value, scheme.id, itemId)) return false
+    const last = latestRecordForSchemeItem(order.value, stepNo.value, scheme.id, itemId)
+    if (!last) return true
+    if (last.qcStatus !== '已完成') return false
+    return allowMultiple
+  }
+  if (candidates.length > 1) return candidates.some((row) => canStartItem(row.itemId))
   if (hasPendingAssay(scheme)) return false
   const last = schemeLatest(scheme)
   if (!last) return true
   if (last.qcStatus !== '已完成') return false
-  return scheme.allowMultiple !== false
+  return allowMultiple
 }
 
 function schemeActionText(scheme) {
@@ -686,6 +709,10 @@ function goAssay(scheme) {
     assertOperable()
   } catch (error) {
     uni.showToast({ title: error.message, icon: 'none' })
+    return
+  }
+  if (scheme.hardGate && schemeHasLaunch(scheme)) {
+    uni.showToast({ title: '硬门禁仅可发起一次', icon: 'none' })
     return
   }
   if (hasPendingAssay(scheme)) {

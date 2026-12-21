@@ -8,6 +8,26 @@
       <text class="hint">{{ order.batchNo }} · {{ step.name }} · {{ scheme.assayType }}</text>
     </view>
 
+    <view v-if="itemCandidates.length" class="card">
+      <text class="section">化验物料</text>
+      <view v-if="itemCandidates.length > 1" class="item-list">
+        <view
+          v-for="row in itemCandidates"
+          :key="row.itemId"
+          class="item-row"
+          :class="{ disabled: itemPending(row.itemId) }"
+          @tap="toggleItem(row.itemId)"
+        >
+          <view class="check" :class="{ on: selectedItemIds.includes(row.itemId) }">{{
+            selectedItemIds.includes(row.itemId) ? '✓' : ''
+          }}</view>
+          <text>{{ assayItemLabel(row) }}</text>
+          <text v-if="itemPending(row.itemId)" class="pending">待检中</text>
+        </view>
+      </view>
+      <text v-else class="hint">{{ selectedItemLabel }}</text>
+    </view>
+
     <view class="card">
       <text class="section">取样位置</text>
       <input
@@ -18,7 +38,7 @@
     </view>
 
     <button class="btn primary" :loading="submitting" @tap="startAssay">
-      {{ submitting ? '发起中…' : '发起检单' }}
+      {{ submitting ? '发起中…' : '发起' }}
     </button>
   </view>
   <view v-else class="page"><view class="empty">未找到化验方案</view></view>
@@ -32,7 +52,8 @@ import { getOrder, getVisibleOrder, initiateAssay } from '@/store/batchOrderStor
 import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 import { stepAssaySchemes } from '@/utils/qcProcessConfig'
-import { pendingRecordForScheme } from '@/utils/batchExecution'
+import { pendingRecordForScheme, latestRecordForScheme } from '@/utils/batchExecution'
+import { assayItemCandidatesForStep, assayItemLabel } from '@/utils/processDefaultOutputs'
 
 const orderId = ref('')
 const stepNo = ref(1)
@@ -41,6 +62,30 @@ const order = ref(null)
 const user = ref(getUser())
 const sampleLocation = ref('')
 const submitting = ref(false)
+const itemId = ref('')
+const selectedItemIds = ref([])
+
+const itemCandidates = computed(() => assayItemCandidatesForStep(step.value, order.value))
+const selectedItemLabel = computed(() => {
+  const hit = itemCandidates.value.find((row) => row.itemId === itemId.value) || itemCandidates.value[0]
+  return assayItemLabel(hit)
+})
+
+function itemPending(id) {
+  return Boolean(pendingRecordForScheme(order.value, stepNo.value, schemeId.value, id)?.taskId)
+}
+
+function schemeLaunched() {
+  return Boolean(latestRecordForScheme(order.value, stepNo.value, schemeId.value)?.taskId)
+}
+
+function toggleItem(id) {
+  if (itemPending(id)) return
+  const next = selectedItemIds.value.includes(id)
+    ? selectedItemIds.value.filter((row) => row !== id)
+    : [...selectedItemIds.value, id]
+  selectedItemIds.value = next
+}
 
 const step = computed(
   () => order.value?.steps?.find((row) => Number(row.stepNo) === Number(stepNo.value)) || null,
@@ -77,8 +122,30 @@ function reload() {
   order.value = visible || getOrder(orderId.value)
   if (!order.value || !scheme.value) return
 
+  if (scheme.value.hardGate && schemeLaunched()) {
+    uni.showToast({ title: '硬门禁仅可发起一次', icon: 'none' })
+    setTimeout(() => uni.navigateBack(), 400)
+    return
+  }
+
   // 待检中不可再发：回执行页查看
-  const pending = pendingRecordForScheme(order.value, stepNo.value, schemeId.value)
+  if (!itemId.value && itemCandidates.value.length === 1) {
+    itemId.value = itemCandidates.value[0].itemId
+  }
+  if (itemCandidates.value.length > 1) {
+    selectedItemIds.value = selectedItemIds.value.filter((id) => !itemPending(id))
+    if (itemCandidates.value.every((row) => itemPending(row.itemId))) {
+      uni.showToast({ title: '已有待检单，请勿重复发起', icon: 'none' })
+      setTimeout(() => uni.navigateBack(), 400)
+    }
+    return
+  }
+  const pending = pendingRecordForScheme(
+    order.value,
+    stepNo.value,
+    schemeId.value,
+    itemId.value,
+  )
   if (pending?.taskId) {
     uni.showToast({ title: '已有待检单，请勿重复发起', icon: 'none' })
     setTimeout(() => uni.navigateBack(), 400)
@@ -91,19 +158,46 @@ function startAssay() {
     uni.showToast({ title: '非本岗阶段，不可发起', icon: 'none' })
     return
   }
+  if (scheme.value?.hardGate && schemeLaunched()) {
+    uni.showToast({ title: '硬门禁仅可发起一次', icon: 'none' })
+    return
+  }
+  const targets =
+    itemCandidates.value.length > 1
+      ? selectedItemIds.value
+      : [itemId.value || itemCandidates.value[0]?.itemId].filter(Boolean)
+  if (!targets.length) {
+    uni.showToast({ title: '请选择化验物料', icon: 'none' })
+    return
+  }
   submitting.value = true
   try {
-    const result = initiateAssay(
-      orderId.value,
-      stepNo.value,
-      schemeId.value,
-      sampleLocation.value,
-      getUser()?.displayName || '',
-    )
-    const qcNo = result.record?.qcNo || result.task?.qcNo || ''
+    let created = 0
+    let reused = 0
+    let lastNo = ''
+    targets.forEach((id) => {
+      const result = initiateAssay(
+        orderId.value,
+        stepNo.value,
+        schemeId.value,
+        sampleLocation.value,
+        getUser()?.displayName || '',
+        id,
+        true,
+      )
+      lastNo = result.record?.qcNo || result.task?.qcNo || lastNo
+      if (result.reused) reused += 1
+      else created += 1
+    })
     uni.showToast({
-      title: result.reused ? '已有待检单' : `已发起 ${qcNo}`,
-      icon: 'success',
+      title: created
+        ? created === 1
+          ? `已发起 ${lastNo}`
+          : `已发起 ${created} 张`
+        : reused
+          ? '所选物料都已有待检单'
+          : '发起失败',
+      icon: created ? 'success' : 'none',
       duration: 1800,
     })
     setTimeout(() => uni.navigateBack(), 500)
@@ -112,6 +206,7 @@ function startAssay() {
     uni.showToast({ title: error.message || '发起失败', icon: 'none' })
   }
 }
+
 </script>
 
 <style lang="scss" scoped>
@@ -145,6 +240,48 @@ function startAssay() {
 .section {
   display: block;
   margin-bottom: 12rpx;
+}
+
+.item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.item-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  min-height: 72rpx;
+  padding: 0 16rpx;
+  background: #f7f8fa;
+  border-radius: 12rpx;
+}
+
+.check {
+  width: 36rpx;
+  height: 36rpx;
+  border: 2rpx solid #c9cdd4;
+  border-radius: 8rpx;
+  text-align: center;
+  line-height: 32rpx;
+  color: #fff;
+  font-size: 24rpx;
+}
+
+.check.on {
+  background: $primary;
+  border-color: $primary;
+}
+
+.item-row.disabled {
+  opacity: 0.55;
+}
+
+.pending {
+  margin-left: auto;
+  color: #86909c;
+  font-size: 24rpx;
 }
 
 .hint {

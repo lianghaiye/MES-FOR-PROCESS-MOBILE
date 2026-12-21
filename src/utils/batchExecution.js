@@ -10,6 +10,10 @@ import { qtyInUnit } from './productionUnit.js'
 import { routeUpstreamError } from './routeInstruction.js'
 import { ensureStepAssaySchemes, stepAssaySchemes } from './qcProcessConfig.js'
 import { createProcessAssayTask, getQcById } from './qcTaskBridge.js'
+import {
+  assayItemCandidatesForStep,
+  recordAssayItemKey,
+} from './processDefaultOutputs.js'
 
 export const ORDER_STATUS_LABEL = {
   pending_release: '待下发',
@@ -254,11 +258,28 @@ export function latestRecordForScheme(order, stepNo, schemeId) {
   return list.length ? list[list.length - 1] : null
 }
 
-export function pendingRecordForScheme(order, stepNo, schemeId) {
-  const list = getStepQcRecords(order, stepNo).filter(
-    (row) =>
-      String(row.schemeId || '') === String(schemeId || '') && row.qcStatus === '待质检',
-  )
+export function pendingRecordForScheme(order, stepNo, schemeId, itemId = '') {
+  const want = String(itemId || '').trim()
+  const list = getStepQcRecords(order, stepNo).filter((row) => {
+    if (String(row.schemeId || '') !== String(schemeId || '')) return false
+    if (row.qcStatus !== '待质检') return false
+    if (!want) return true
+    const task = row.taskId ? getQcById(row.taskId) : null
+    const key = recordAssayItemKey(row, task)
+    return !key || key === want
+  })
+  return list.length ? list[list.length - 1] : null
+}
+
+export function latestRecordForSchemeItem(order, stepNo, schemeId, itemId = '') {
+  const want = String(itemId || '').trim()
+  const list = getStepQcRecords(order, stepNo).filter((row) => {
+    if (String(row.schemeId || '') !== String(schemeId || '')) return false
+    if (!want) return true
+    const task = row.taskId ? getQcById(row.taskId) : null
+    const key = recordAssayItemKey(row, task)
+    return !key || key === want
+  })
   return list.length ? list[list.length - 1] : null
 }
 
@@ -507,7 +528,7 @@ export function applySaveParams(state, { orderId, stepNo, values, operator, at }
 }
 
 /** 按方案发起过程化验：匹配模板建正式检单，再挂到步骤（对齐 Web） */
-export function applyInitiateAssay(state, { orderId, stepNo, schemeId, sampleLocation, operator, at }) {
+export function applyInitiateAssay(state, { orderId, stepNo, schemeId, sampleLocation, operator, at, itemId, sameLaunch = false }) {
   const order = findOrder(state, orderId)
   assertRunning(order)
   const step = findStep(order, stepNo)
@@ -516,7 +537,16 @@ export function applyInitiateAssay(state, { orderId, stepNo, schemeId, sampleLoc
   const scheme = schemes.find((row) => row.id === schemeId)
   if (!scheme) throw new Error('化验方案不存在')
 
-  const pending = pendingRecordForScheme(order, step.stepNo, scheme.id)
+  const candidates = assayItemCandidatesForStep(step, order)
+  let selectedItemId = String(itemId || '').trim()
+  if (!selectedItemId && candidates.length === 1) selectedItemId = candidates[0].itemId
+  if (!selectedItemId) {
+    throw new Error(candidates.length > 1 ? '请选择化验物料' : '缺少化验物料')
+  }
+  const selected = candidates.find((row) => row.itemId === selectedItemId)
+  if (candidates.length && !selected) throw new Error('所选物料不在本步默认可选产出里')
+
+  const pending = pendingRecordForScheme(order, step.stepNo, scheme.id, selectedItemId)
   if (pending?.taskId) {
     const task = getQcById(pending.taskId)
     if (task && task.qcStatus !== '已完成' && task.qcStatus !== '已终止') {
@@ -525,15 +555,23 @@ export function applyInitiateAssay(state, { orderId, stepNo, schemeId, sampleLoc
     }
   }
 
+  if (scheme.hardGate && !sameLaunch) {
+    const launched = getStepQcRecords(order, step.stepNo).some(
+      (row) => String(row.schemeId || '') === String(scheme.id || '') && row.taskId,
+    )
+    if (launched) throw new Error('硬门禁仅可发起一次')
+  }
+
   const created = createProcessAssayTask({
     orderId: order.id,
     batchNo: order.batchNo,
     stepNo: step.stepNo,
     stepName: step.name,
     processCode: step.processCode || '',
-    itemCode: order.productCode || order.itemId || '',
-    itemName: order.productName || '',
-    unit: order.unit || '',
+    itemId: selectedItemId,
+    itemCode: selected?.itemCode || order.productCode || selectedItemId,
+    itemName: selected?.itemName || order.productName || '',
+    unit: selected?.unit || order.unit || '',
     qty: order.qty,
     scheme,
     sampleLocation,
@@ -556,6 +594,9 @@ export function applyInitiateAssay(state, { orderId, stepNo, schemeId, sampleLoc
       qcStatus: task.qcStatus || '待质检',
       qcResult: task.qcResult || '',
       sampleLocation: task.sampleLocation || String(sampleLocation || '').trim(),
+      itemId: task.itemId || selectedItemId,
+      itemCode: task.itemCode || selected?.itemCode || '',
+      itemName: task.itemName || selected?.itemName || '',
       operator: operator || '',
       createdAt: task.createdAt || at,
       inspectedAt: '',
@@ -950,14 +991,33 @@ export function stepConfirmErrors(order, step, options = {}) {
   stepAssaySchemes(step)
     .filter((scheme) => scheme.hardGate)
     .forEach((scheme) => {
-      const last = latestRecordForScheme(order, step.stepNo, scheme.id)
-      if (!last || last.qcStatus !== '已完成') {
+      const launched = getStepQcRecords(order, step.stepNo).filter(
+        (row) => String(row.schemeId || '') === String(scheme.id || ''),
+      )
+      if (!launched.length) {
         errors.push(`请先完成过程化验「${scheme.name}」`)
         return
       }
-      if (!isAssayResultPass(last.qcResult)) {
-        errors.push(`过程化验「${scheme.name}」未合格，不能确认本步`)
-      }
+      const latestByItem = new Map()
+      launched.forEach((row) => {
+        const task = row.taskId ? getQcById(row.taskId) : null
+        const key = recordAssayItemKey(row, task) || '_'
+        latestByItem.set(key, { row, task })
+      })
+      latestByItem.forEach(({ row, task }, key) => {
+        const status = task?.qcStatus || row.qcStatus
+        const result = task?.qcResult || row.qcResult
+        const itemText = row.itemName || task?.itemName || (key !== '_' ? key : '')
+        if (status !== '已完成') {
+          errors.push(`请先完成过程化验「${scheme.name}」${itemText ? `（${itemText}）` : ''}`)
+          return
+        }
+        if (!isAssayResultPass(result)) {
+          errors.push(
+            `过程化验「${scheme.name}」${itemText ? `（${itemText}）` : ''}未合格，不能确认本步`,
+          )
+        }
+      })
     })
 
   if (batchStepConfirmRequiresFeed()) {

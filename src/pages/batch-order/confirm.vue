@@ -111,7 +111,6 @@ import {
   getStepQcRecords,
   isAssayResultPass,
   isStepConfirmed,
-  latestRecordForScheme,
   outputExpectedQty,
   round3,
   stepConfirmErrors,
@@ -236,10 +235,21 @@ const assaySummary = computed(() => {
   const schemes = stepAssaySchemes(step.value)
   if (!schemes.length) return '本步无过程化验方案'
   const parts = schemes.map((scheme) => {
-    const last = latestRecordForScheme(order.value, step.value.stepNo, scheme.id)
-    if (!last || last.qcStatus !== '已完成') return `${scheme.name}未完成`
-    if (scheme.hardGate && !isAssayResultPass(last.qcResult)) return `${scheme.name}${last.qcResult}`
-    return `${scheme.name}${last.qcResult || '已完成'}`
+    const launched = getStepQcRecords(order.value, step.value.stepNo).filter(
+      (row) => String(row.schemeId || '') === String(scheme.id || ''),
+    )
+    if (!launched.length) return `${scheme.name}未完成`
+    const latestByItem = new Map()
+    launched.forEach((row) => {
+      latestByItem.set(String(row.itemId || row.itemCode || '_'), row)
+    })
+    const parts = [...latestByItem.values()].map((row) => {
+      const name = row.itemName || scheme.name
+      if (row.qcStatus !== '已完成') return `${name}未完成`
+      if (scheme.hardGate && !isAssayResultPass(row.qcResult)) return `${name}${row.qcResult}`
+      return `${name}${row.qcResult || '已完成'}`
+    })
+    return parts.join('、')
   })
   const total = getStepQcRecords(order.value, step.value.stepNo).length
   return `${parts.join('；')}（检单 ${total}）`
