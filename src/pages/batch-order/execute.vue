@@ -118,51 +118,43 @@
           <view class="assay-name-row">
             <text class="assay-name">{{ scheme.name }}</text>
             <StatusTag :text="scheme.hardGate ? '硬门禁' : '只记录'" />
+            <button
+              v-if="!confirmed && operable && schemeLaunchAction(scheme)"
+              class="btn-sm"
+              size="mini"
+              @tap="goAssay(scheme)"
+            >
+              {{ schemeLaunchAction(scheme) }}
+            </button>
           </view>
-          <view
-            v-for="group in schemeItemGroups(scheme)"
-            :key="group.key"
-            class="assay-item-block"
-          >
-            <view class="assay-item-head">
-              <text class="assay-item-label">{{ group.label || '—' }}</text>
-              <button
-                v-if="!confirmed && operable && group.canStart"
-                class="btn-sm"
-                size="mini"
-                @tap="goAssay(scheme, group.itemId)"
-              >
-                {{ group.actionText }}
-              </button>
-            </view>
-            <view v-if="group.records.length" class="assay-sheets">
-              <view
-                v-for="record in group.records"
-                :key="record.id"
-                class="assay-sheet"
-                @tap="openAssayRecord(scheme, record)"
-              >
-                <view class="assay-doc">
-                  <view class="assay-doc-head">
-                    <text class="assay-doc-no">{{ record.qcNo }}</text>
-                    <text
-                      v-if="record.qcResult"
-                      class="assay-doc-result"
-                      :class="resultTone(record.qcResult)"
-                    >
-                      {{ record.qcResult }}
-                    </text>
-                    <StatusTag v-else :text="record.qcStatus || '进行中'" />
-                  </view>
-                  <text v-if="record.qcStatus === '已完成'" class="assay-doc-meta">
-                    质检人 {{ record.inspector || record.operator || '—' }} · 质检时间 {{ record.inspectedAt || '—' }}
+          <view v-if="schemeLaunchedSheets(scheme).length" class="assay-sheets">
+            <view
+              v-for="record in schemeLaunchedSheets(scheme)"
+              :key="record.id"
+              class="assay-sheet"
+              @tap="openAssayRecord(scheme, record)"
+            >
+              <view class="assay-doc">
+                <view class="assay-doc-head">
+                  <text class="assay-doc-no">{{ record.qcNo }}</text>
+                  <text
+                    v-if="record.qcResult"
+                    class="assay-doc-result"
+                    :class="resultTone(record.qcResult)"
+                  >
+                    {{ record.qcResult }}
                   </text>
+                  <StatusTag v-else :text="record.qcStatus || '进行中'" />
                 </view>
-                <text class="assay-doc-link">查看</text>
+                <text class="assay-doc-meta">{{ record.itemLabel || '—' }}</text>
+                <text v-if="record.qcStatus === '已完成'" class="assay-doc-meta">
+                  质检人 {{ record.inspector || record.operator || '—' }} · 质检时间 {{ record.inspectedAt || '—' }}
+                </text>
               </view>
+              <text class="assay-doc-link">查看</text>
             </view>
-            <text v-else class="assay-meta">尚未发起</text>
           </view>
+          <text v-else class="assay-meta">尚未发起</text>
         </view>
       </view>
     </view>
@@ -318,6 +310,7 @@ import {
   listFeedPostings,
   outputExpectedQty,
   pendingRecordForScheme,
+  isAssayResultPass,
   referenceText,
   round3,
   stepConfirmErrors,
@@ -325,11 +318,7 @@ import {
 import { canOperateStep, orderVisibleToUser, stepPositionNames } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 import { stepAssaySchemes } from '@/utils/qcProcessConfig'
-import {
-  assayItemCandidatesForStep,
-  assayItemLabel,
-  recordAssayItemKey,
-} from '@/utils/processDefaultOutputs'
+import { assayItemCandidatesForStep, assayItemLabel } from '@/utils/processDefaultOutputs'
 
 const orderId = ref('')
 const stepNo = ref(1)
@@ -444,56 +433,41 @@ function schemeHasLaunch(scheme) {
   return Boolean(schemeLatest(scheme)?.taskId)
 }
 
-function canStartAssayItem(scheme, itemId) {
+function assayRecordPassed(record) {
+  return isAssayResultPass(record?.qcResult)
+}
+
+function canFollowUpAssayItem(scheme, itemId) {
   if (!itemId) return false
   if (scheme.hardGate && schemeHasLaunch(scheme)) return false
   if (pendingRecordForScheme(order.value, stepNo.value, scheme.id, itemId)) return false
   const last = latestRecordForSchemeItem(order.value, stepNo.value, scheme.id, itemId)
   if (!last) return true
+  if (last.qcStatus === '已终止') return true
   if (last.qcStatus !== '已完成') return false
-  return scheme.allowMultiple !== false
+  return !assayRecordPassed(last)
 }
 
-function schemeItemGroups(scheme) {
+function schemeLaunchAction(scheme) {
   const candidates = assayItemCandidatesForStep(step.value, order.value, scheme)
-  const records = schemeRecords(scheme)
-  if (!candidates.length) {
-    return [
-      {
-        key: `${scheme.id}::_`,
-        itemId: '',
-        label: '—',
-        records,
-        canStart: false,
-        actionText: '发起',
-      },
-    ]
-  }
-  const used = new Set()
-  const groups = candidates.map((cand) => {
-    const itemRecords = records.filter((record) => {
-      const task = record.taskId ? getQcById(record.taskId) : null
-      const key = recordAssayItemKey(record, task)
-      const hit =
-        key === cand.itemId ||
-        Boolean(cand.itemCode && key === cand.itemCode) ||
-        (!key && candidates.length === 1)
-      if (hit) used.add(record.id || record.taskId || record.qcNo)
-      return hit
-    })
-    const last = latestRecordForSchemeItem(order.value, stepNo.value, scheme.id, cand.itemId)
+  if (!candidates.length) return ''
+  if (!schemeHasLaunch(scheme)) return '发起'
+  if (scheme.hardGate) return ''
+  const canAdd = candidates.some((cand) => canFollowUpAssayItem(scheme, cand.itemId))
+  return canAdd ? '添加化验' : ''
+}
+
+function schemeLaunchedSheets(scheme) {
+  return schemeRecords(scheme).map((record) => {
+    const task = record.taskId ? getQcById(record.taskId) : null
+    const itemId = record.itemId || task?.itemId || ''
+    const itemCode = record.itemCode || task?.itemCode || ''
+    const itemName = record.itemName || task?.itemName || ''
     return {
-      key: `${scheme.id}::${cand.itemId}`,
-      itemId: cand.itemId,
-      label: assayItemLabel(cand),
-      records: itemRecords,
-      canStart: canStartAssayItem(scheme, cand.itemId),
-      actionText: last ? '再发起' : '发起',
+      ...record,
+      itemLabel: assayItemLabel({ itemId, itemCode, itemName }) || itemName || itemCode || '—',
     }
   })
-  const leftover = records.filter((record) => !used.has(record.id || record.taskId || record.qcNo))
-  if (leftover.length && groups[0]) groups[0].records = [...groups[0].records, ...leftover]
-  return groups
 }
 
 function resultTone(text) {
@@ -738,7 +712,7 @@ function openOutputQc(row) {
   uni.navigateTo({ url: `/pages/qc-task/detail?id=${taskId}&bizScope=${scope}&from=batch` })
 }
 
-function goAssay(scheme, itemId) {
+function goAssay(scheme) {
   try {
     assertOperable()
   } catch (error) {
@@ -749,13 +723,13 @@ function goAssay(scheme, itemId) {
     uni.showToast({ title: '硬门禁仅可发起一次', icon: 'none' })
     return
   }
-  if (!canStartAssayItem(scheme, itemId)) {
+  if (!schemeLaunchAction(scheme)) {
     uni.showToast({ title: '当前不可再发起', icon: 'none' })
     return
   }
-  // 生产岗：只填取样位置并发起该物料检单，不进入录入
+  const followUp = schemeHasLaunch(scheme) ? '1' : '0'
   uni.navigateTo({
-    url: `/pages/batch-order/assay?id=${orderId.value}&stepNo=${stepNo.value}&schemeId=${scheme.id}&itemId=${encodeURIComponent(itemId || '')}`,
+    url: `/pages/batch-order/assay?id=${orderId.value}&stepNo=${stepNo.value}&schemeId=${scheme.id}&followUp=${followUp}`,
   })
 }
 
@@ -1004,6 +978,10 @@ function goConfirmPage() {
   align-items: center;
   gap: 12rpx;
   flex-wrap: wrap;
+}
+
+.assay-name-row .btn-sm {
+  margin-left: auto;
 }
 
 .assay-name {

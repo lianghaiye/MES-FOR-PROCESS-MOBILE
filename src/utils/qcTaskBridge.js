@@ -848,18 +848,21 @@ export function createProcessAssayTask({
     return { ok: true, task: hydrateTask(pending), created: false }
   }
 
-  if (scheme.allowMultiple === false) {
-    const done = tasks.some((row) => {
-      if (row.sourceType !== 'batch_instruction') return false
-      if (row.sourceDocId !== orderId) return false
-      if (Number(row.processIndex) !== Number(stepNo)) return false
-      if (String(row.assaySchemeId || '') !== schemeId) return false
-      if (row.qcStatus !== QC_TASK_STATUS.COMPLETED) return false
-      if (!wantItem) return true
-      const key = String(row.itemId || row.itemCode || '').trim()
-      return !key || key === wantItem || key === String(itemCode || '')
-    })
-    if (done) return { ok: false, message: `「${scheme.name || '该方案'}」不允许重复发起` }
+  const doneRows = tasks.filter((row) => {
+    if (row.sourceType !== 'batch_instruction') return false
+    if (row.sourceDocId !== orderId) return false
+    if (Number(row.processIndex) !== Number(stepNo)) return false
+    if (String(row.assaySchemeId || '') !== schemeId) return false
+    if (row.qcStatus !== QC_TASK_STATUS.COMPLETED) return false
+    if (!wantItem) return true
+    const key = String(row.itemId || row.itemCode || '').trim()
+    return !key || key === wantItem || key === String(itemCode || '')
+  })
+  if (doneRows.length) {
+    const last = doneRows[doneRows.length - 1]
+    const result = String(last.qcResult || '').trim()
+    const passed = result === '质检通过' || result === '合格'
+    if (passed) return { ok: false, message: '该物料上次化验已通过，无需再次发起' }
   }
 
   const template = pickProcessAssayTemplate(scheme, itemCode)

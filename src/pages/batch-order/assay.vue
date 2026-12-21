@@ -10,25 +10,21 @@
 
     <view v-if="!itemCandidates.length" class="card">
       <text class="section">化验物料</text>
-      <text class="hint">{{
-        isFeedCheckAssay(scheme) ? '本步没有投料物料，不能发起投料前核对' : '缺少化验物料'
-      }}</text>
+      <text class="hint">{{ emptyHint }}</text>
     </view>
     <view v-if="itemCandidates.length" class="card">
       <text class="section">化验物料</text>
-      <view v-if="itemCandidates.length > 1 && !lockedItemId" class="item-list">
+      <view v-if="itemCandidates.length > 1" class="item-list">
         <view
           v-for="row in itemCandidates"
           :key="row.itemId"
           class="item-row"
-          :class="{ disabled: itemPending(row.itemId) }"
           @tap="toggleItem(row.itemId)"
         >
           <view class="check" :class="{ on: selectedItemIds.includes(row.itemId) }">{{
             selectedItemIds.includes(row.itemId) ? '✓' : ''
           }}</view>
           <text>{{ assayItemLabel(row) }}</text>
-          <text v-if="itemPending(row.itemId)" class="pending">待检中</text>
         </view>
       </view>
       <text v-else class="hint">{{ selectedItemLabel }}</text>
@@ -58,7 +54,12 @@ import { getOrder, getVisibleOrder, initiateAssay } from '@/store/batchOrderStor
 import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 import { stepAssaySchemes } from '@/utils/qcProcessConfig'
-import { pendingRecordForScheme, latestRecordForScheme } from '@/utils/batchExecution'
+import {
+  pendingRecordForScheme,
+  latestRecordForScheme,
+  latestRecordForSchemeItem,
+  isAssayResultPass,
+} from '@/utils/batchExecution'
 import { assayItemCandidatesForStep, assayItemLabel, isFeedCheckAssay } from '@/utils/processDefaultOutputs'
 
 const orderId = ref('')
@@ -68,18 +69,21 @@ const order = ref(null)
 const user = ref(getUser())
 const sampleLocation = ref('')
 const submitting = ref(false)
-const itemId = ref('')
-const lockedItemId = ref('')
+const followUp = ref(false)
 const selectedItemIds = ref([])
 
 const itemCandidates = computed(() => {
   const rows = assayItemCandidatesForStep(step.value, order.value, scheme.value)
-  if (!lockedItemId.value) return rows
-  return rows.filter((row) => row.itemId === lockedItemId.value)
+  if (!followUp.value) return rows
+  return rows.filter((row) => canFollowUpAssayItem(row.itemId))
 })
 const selectedItemLabel = computed(() => {
-  const hit = itemCandidates.value.find((row) => row.itemId === itemId.value) || itemCandidates.value[0]
+  const hit = itemCandidates.value[0]
   return assayItemLabel(hit)
+})
+const emptyHint = computed(() => {
+  if (followUp.value) return '没有尚未开启或上次未通过的化验物料'
+  return isFeedCheckAssay(scheme.value) ? '本步没有投料物料，不能发起投料前核对' : '缺少化验物料'
 })
 
 function itemPending(id) {
@@ -90,8 +94,18 @@ function schemeLaunched() {
   return Boolean(latestRecordForScheme(order.value, stepNo.value, schemeId.value)?.taskId)
 }
 
+function canFollowUpAssayItem(id) {
+  if (!id) return false
+  if (scheme.value?.hardGate && schemeLaunched()) return false
+  if (itemPending(id)) return false
+  const last = latestRecordForSchemeItem(order.value, stepNo.value, schemeId.value, id)
+  if (!last) return true
+  if (last.qcStatus === '已终止') return true
+  if (last.qcStatus !== '已完成') return false
+  return !isAssayResultPass(last.qcResult)
+}
+
 function toggleItem(id) {
-  if (itemPending(id)) return
   const next = selectedItemIds.value.includes(id)
     ? selectedItemIds.value.filter((row) => row !== id)
     : [...selectedItemIds.value, id]
@@ -117,8 +131,7 @@ onLoad((query) => {
   orderId.value = query.id || ''
   stepNo.value = Number(query.stepNo || 1)
   schemeId.value = query.schemeId || ''
-  lockedItemId.value = decodeURIComponent(query.itemId || '')
-  itemId.value = lockedItemId.value
+  followUp.value = String(query.followUp || '') === '1'
 })
 
 onShow(() => {
@@ -141,26 +154,11 @@ function reload() {
     return
   }
 
-  // 待检中不可再发：回执行页查看
-  if (!itemId.value && itemCandidates.value.length === 1) {
-    itemId.value = itemCandidates.value[0].itemId
-  }
-  if (itemCandidates.value.length > 1 && !lockedItemId.value) {
-    selectedItemIds.value = selectedItemIds.value.filter((id) => !itemPending(id))
-    if (itemCandidates.value.every((row) => itemPending(row.itemId))) {
-      uni.showToast({ title: '已有待检单，请勿重复发起', icon: 'none' })
-      setTimeout(() => uni.navigateBack(), 400)
-    }
-    return
-  }
-  const pending = pendingRecordForScheme(
-    order.value,
-    stepNo.value,
-    schemeId.value,
-    itemId.value,
-  )
-  if (pending?.taskId) {
-    uni.showToast({ title: '已有待检单，请勿重复发起', icon: 'none' })
+  const allowed = itemCandidates.value.map((row) => row.itemId)
+  selectedItemIds.value = selectedItemIds.value.filter((id) => allowed.includes(id))
+  if (allowed.length === 1) selectedItemIds.value = [allowed[0]]
+  if (!allowed.length) {
+    uni.showToast({ title: emptyHint.value, icon: 'none' })
     setTimeout(() => uni.navigateBack(), 400)
   }
 }
@@ -176,16 +174,11 @@ function startAssay() {
     return
   }
   const targets =
-    itemCandidates.value.length > 1 && !lockedItemId.value
+    itemCandidates.value.length > 1
       ? selectedItemIds.value
-      : [itemId.value || lockedItemId.value || itemCandidates.value[0]?.itemId].filter(Boolean)
+      : [itemCandidates.value[0]?.itemId].filter(Boolean)
   if (!itemCandidates.value.length) {
-    uni.showToast({
-      title: isFeedCheckAssay(scheme.value)
-        ? '本步没有投料物料，不能发起投料前核对'
-        : '缺少化验物料',
-      icon: 'none',
-    })
+    uni.showToast({ title: emptyHint.value, icon: 'none' })
     return
   }
   if (!targets.length) {
@@ -228,7 +221,6 @@ function startAssay() {
     uni.showToast({ title: error.message || '发起失败', icon: 'none' })
   }
 }
-
 </script>
 
 <style lang="scss" scoped>
@@ -294,16 +286,6 @@ function startAssay() {
 .check.on {
   background: $primary;
   border-color: $primary;
-}
-
-.item-row.disabled {
-  opacity: 0.55;
-}
-
-.pending {
-  margin-left: auto;
-  color: #86909c;
-  font-size: 24rpx;
 }
 
 .hint {
