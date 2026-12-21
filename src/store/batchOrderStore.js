@@ -394,18 +394,21 @@ export function listSelectableBatches(itemId, options = {}) {
 }
 
 /**
- * 进投料页前选来源：有上游待投且无线边新料时默认上游产出（多配方交接）。
+ * 进投料页前选来源：有上游待投且无线边新料时默认上游产出。
  * 返回 null 表示三类来源都没有可投批。
  */
-export function resolveFeedSourceForItem(order, itemId) {
+export function resolveFeedSourceForItem(order, itemId, stepNo) {
   const id = String(itemId || '').trim()
   if (!id) return null
   const routeId = String(order?.productionRouteId || '').trim()
   const fresh = listSelectableBatches(id, { source: FEED_SOURCES.FRESH })
   const recycle = listSelectableBatches(id, { source: FEED_SOURCES.RECYCLE })
-  const hold = routeId
-    ? listSelectableBatches(id, { source: FEED_SOURCES.HOLD, productionRouteId: routeId })
-    : []
+  const hold = listSelectableBatches(id, {
+    source: FEED_SOURCES.HOLD,
+    productionRouteId: routeId,
+    order,
+    stepNo,
+  })
   if (hold.length && !fresh.length) return FEED_SOURCES.HOLD
   if (fresh.length) return FEED_SOURCES.FRESH
   if (hold.length) return FEED_SOURCES.HOLD
@@ -471,6 +474,8 @@ export function explainScan(batchNo, itemId, options = {}) {
   const reason = feedBlockReason(batch, itemId, todayStamp(), {
     source: normalizeFeedSource(options.source),
     productionRouteId: options.productionRouteId,
+    order: options.order,
+    stepNo: options.stepNo,
   })
   if (reason) return { ok: false, message: `${batch.batchNo}：${reason}`, batch }
   return { ok: true, batch }

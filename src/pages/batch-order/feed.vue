@@ -27,7 +27,7 @@
             回流料
           </view>
           <view
-            v-if="order && order.productionRouteId"
+            v-if="order"
             class="segment-item"
             :class="{ active: feedSource === 'hold_feed' }"
             @tap="setSource('hold_feed')"
@@ -213,7 +213,9 @@ const pickOnly = computed(() => paramMode.value === FEED_DEDUCT_MODES.BATCH_PICK
 const showModeSwitch = computed(() => paramMode.value === FEED_DEDUCT_MODES.EITHER)
 const isFifo = computed(() => deductMode.value === FEED_DEDUCT_MODES.LOCATION_FIFO)
 const emptyBatchText = computed(() => {
-  if (feedSource.value === FEED_SOURCES.HOLD) return '本路线还没有待投的上游产出。'
+  if (feedSource.value === FEED_SOURCES.HOLD) {
+    return '还没有可投的上游产出。'
+  }
   if (feedSource.value === FEED_SOURCES.RECYCLE) return '没有可投的回流批次（待回用）。'
   return '没有可投批次。待检、不合格、过期和回流批次不会出现在这里。'
 })
@@ -283,6 +285,8 @@ function reloadCandidates() {
   batches.value = listSelectableBatches(itemId, {
     source: feedSource.value,
     productionRouteId: order.value?.productionRouteId,
+    order: order.value,
+    stepNo: stepNo.value,
   })
   locations.value = listFeedLocations(itemId, { source: feedSource.value })
   const preferred = line.value?.preferredBatchId
@@ -295,10 +299,10 @@ function reloadCandidates() {
 
 function pickInitialSource() {
   const q = sourceFromQuery.value
-  if (q === FEED_SOURCES.HOLD && order.value?.productionRouteId) return FEED_SOURCES.HOLD
+  if (q === FEED_SOURCES.HOLD) return FEED_SOURCES.HOLD
   if (q === FEED_SOURCES.RECYCLE || q === FEED_SOURCES.FRESH) return q
   if (!line.value?.itemId) return FEED_SOURCES.FRESH
-  return resolveFeedSourceForItem(order.value, line.value.itemId) || FEED_SOURCES.FRESH
+  return resolveFeedSourceForItem(order.value, line.value.itemId, stepNo.value) || FEED_SOURCES.FRESH
 }
 
 function reload() {
@@ -340,6 +344,8 @@ function matchScan() {
   const result = explainScan(code, line.value?.itemId, {
     source: feedSource.value,
     productionRouteId: order.value?.productionRouteId,
+    order: order.value,
+    stepNo: stepNo.value,
   })
   if (!result.ok) {
     uni.showToast({ title: result.message, icon: 'none' })

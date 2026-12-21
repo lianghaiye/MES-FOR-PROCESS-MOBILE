@@ -23,7 +23,54 @@ export function resolveDefaultOutputItemIds(step, process) {
   return normalizeIds(proc?.defaultOutputItemIds)
 }
 
-export function assayItemCandidatesForStep(step, order) {
+export function isFeedCheckAssay(schemeOrType) {
+  const raw =
+    typeof schemeOrType === 'string'
+      ? schemeOrType
+      : schemeOrType?.assayType || schemeOrType?.name || ''
+  const text = String(raw || '').trim()
+  return text === 'feed_check' || text.includes('投料前') || text.includes('投料核对')
+}
+
+function snapshotFeedCandidate(itemId, order, hit = {}) {
+  return {
+    itemId,
+    itemCode: hit.itemCode || hit.code || itemId,
+    itemName: hit.itemName || hit.name || '',
+    unit: hit.unit || order?.unit || '',
+  }
+}
+
+/** 本步投料物料：计划投料行 + 本步已过账投料 */
+export function feedItemCandidatesForStep(order, step) {
+  const stepNo = Number(step?.stepNo)
+  const seen = new Set()
+  const result = []
+  const push = (itemId, hit) => {
+    const id = String(itemId || '').trim()
+    if (!id || seen.has(id)) return
+    seen.add(id)
+    result.push(snapshotFeedCandidate(id, order, hit))
+  }
+  const planned = order?.feedLines || order?.theoreticalFeeds || []
+  planned.forEach((line) => {
+    if (stepNo > 0 && Number(line.stepNo) === stepNo) push(line.itemId, line)
+  })
+  if (!result.length) {
+    planned.forEach((line) => {
+      if (!(Number(line.stepNo) > 0)) push(line.itemId, line)
+    })
+  }
+  ;(order?.feeds || []).forEach((feed) => {
+    if (stepNo > 0 && Number(feed.stepNo) === stepNo) push(feed.itemId, feed)
+  })
+  return result
+}
+
+export function assayItemCandidatesForStep(step, order, scheme) {
+  if (isFeedCheckAssay(scheme)) {
+    return feedItemCandidatesForStep(order, step)
+  }
   const frozen = Array.isArray(step?.defaultOutputs) ? step.defaultOutputs : []
   const proc = resolveProcessForStep(step)
   const ids = resolveDefaultOutputItemIds(step, proc)

@@ -81,7 +81,7 @@ const catalog = computed(() =>
 )
 
 const filtered = computed(() => {
-  const kw = String(appliedKeyword.value || '')
+  const kw = String(keyword.value || appliedKeyword.value || '')
     .trim()
     .toLowerCase()
   if (!kw) return catalog.value

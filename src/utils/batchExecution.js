@@ -5,13 +5,14 @@ import {
   batchStepConfirmRequiresFeed,
   batchStepConfirmRequiresOutput,
 } from './businessRuleBridge.js'
-import { normalizeDownstreamSpawn } from './downstreamSpawn.js'
+import { normalizeDownstreamSpawn, outputAssaySpawnBlock } from './downstreamSpawn.js'
 import { qtyInUnit } from './productionUnit.js'
 import { routeUpstreamError } from './routeInstruction.js'
 import { ensureStepAssaySchemes, stepAssaySchemes } from './qcProcessConfig.js'
 import { createProcessAssayTask, getQcById } from './qcTaskBridge.js'
 import {
   assayItemCandidatesForStep,
+  isFeedCheckAssay,
   recordAssayItemKey,
 } from './processDefaultOutputs.js'
 
@@ -65,7 +66,7 @@ export function isExpired(batch, today) {
   return batch.expiryDate <= today
 }
 
-/** 投料来源：线边新料 / 回流料 / 上游产出（多配方，对齐 Web） */
+/** 投料来源：线边新料 / 回流料 / 上游产出（下游待投产出批） */
 export const FEED_SOURCES = {
   FRESH: 'fresh',
   RECYCLE: 'recycle',
@@ -97,9 +98,6 @@ export function feedBlockReason(batch, itemId, today, options = {}) {
   const source = normalizeFeedSource(options.source)
   if (source === FEED_SOURCES.HOLD) {
     if (batch.status !== 'await_hold_feed') return '上游产出只能选待投的上游批次'
-    if (options.productionRouteId && batch.productionRouteId !== options.productionRouteId) {
-      return '不是本路线的上游产出'
-    }
     return ''
   }
   if (source === FEED_SOURCES.RECYCLE) {
@@ -135,7 +133,15 @@ export function listFeedableBatches(batches, itemId, today, options = {}) {
   const productionRouteId = String(options.productionRouteId || '').trim()
   return (batches || [])
     .filter((batch) => {
-      if (feedBlockReason(batch, itemId, today, { source, productionRouteId })) return false
+      if (
+        feedBlockReason(batch, itemId, today, {
+          source,
+          productionRouteId,
+          order: options.order,
+          stepNo: options.stepNo,
+        })
+      )
+        return false
       if (locationId && String(batch.locationId || '').trim() !== locationId) return false
       return true
     })
@@ -537,14 +543,27 @@ export function applyInitiateAssay(state, { orderId, stepNo, schemeId, sampleLoc
   const scheme = schemes.find((row) => row.id === schemeId)
   if (!scheme) throw new Error('化验方案不存在')
 
-  const candidates = assayItemCandidatesForStep(step, order)
+  const candidates = assayItemCandidatesForStep(step, order, scheme)
   let selectedItemId = String(itemId || '').trim()
   if (!selectedItemId && candidates.length === 1) selectedItemId = candidates[0].itemId
   if (!selectedItemId) {
-    throw new Error(candidates.length > 1 ? '请选择化验物料' : '缺少化验物料')
+    const feedCheck = isFeedCheckAssay(scheme)
+    throw new Error(
+      candidates.length > 1
+        ? '请选择化验物料'
+        : feedCheck
+          ? '本步没有投料物料，不能发起投料前核对'
+          : '缺少化验物料',
+    )
   }
   const selected = candidates.find((row) => row.itemId === selectedItemId)
-  if (candidates.length && !selected) throw new Error('所选物料不在本步默认可选产出里')
+  if (candidates.length && !selected) {
+    throw new Error(
+      isFeedCheckAssay(scheme)
+        ? '所选物料不在本步投料物料里'
+        : '所选物料不在本步默认可选产出里',
+    )
+  }
 
   const pending = pendingRecordForScheme(order, step.stepNo, scheme.id, selectedItemId)
   if (pending?.taskId) {
@@ -847,16 +866,28 @@ export function applyPostFeed(state, input, today) {
   const batch = (state.batches || []).find((row) => row.id === input.batchId)
   const { line, itemId } = resolveFeedLine(order, step, input, batch)
   const feedSource = normalizeFeedSource(
-    input.feedSource || (batch?.status === 'await_reuse' ? FEED_SOURCES.RECYCLE : FEED_SOURCES.FRESH),
+    input.feedSource ||
+      (batch?.status === 'await_reuse'
+        ? FEED_SOURCES.RECYCLE
+        : batch?.status === 'await_hold_feed'
+          ? FEED_SOURCES.HOLD
+          : FEED_SOURCES.FRESH),
   )
-  if (feedSource === FEED_SOURCES.HOLD && !order.productionRouteId) {
-    throw new Error('单配方请用线边新料或回流料')
-  }
   const reason = feedBlockReason(batch, itemId, today, {
     source: feedSource,
     productionRouteId: order.productionRouteId,
+    order,
+    stepNo: step.stepNo,
   })
   if (reason) throw new Error(reason)
+  if (feedSource === FEED_SOURCES.HOLD || batch?.status === 'await_hold_feed') {
+    const donor = findOrder(state, batch.sourceId) || order
+    const posted = (donor.outputsPosted || []).find((row) => row.batchId === batch.id)
+    if (posted) {
+      const block = outputAssaySpawnBlock(donor, posted, getQcById)
+      if (block) throw new Error(block.replace('开下游', '投料'))
+    }
+  }
   if (take > Number(batch.qty) + 1e-9) throw new Error('超过批次可用量')
 
   const allowEmptyContent = Boolean(input.allowEmptyContent)
@@ -1411,7 +1442,7 @@ export function applyPostOutput(state, { orderId, stepNo, rows, operator, at }) 
     const equipmentId = String(incoming?.equipmentId || '').trim()
     const holdStepRaw = incoming?.holdStepNo
     const holdStepNo =
-      holdStepRaw != null && holdStepRaw !== '' && Number(holdStepRaw) > 0
+      disposition === 'reuse' && holdStepRaw != null && holdStepRaw !== '' && Number(holdStepRaw) > 0
         ? Number(holdStepRaw)
         : null
     const holdOrderId = holdStepNo

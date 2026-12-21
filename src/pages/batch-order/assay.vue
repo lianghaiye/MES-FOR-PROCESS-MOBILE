@@ -8,9 +8,15 @@
       <text class="hint">{{ order.batchNo }} · {{ step.name }} · {{ scheme.assayType }}</text>
     </view>
 
+    <view v-if="!itemCandidates.length" class="card">
+      <text class="section">化验物料</text>
+      <text class="hint">{{
+        isFeedCheckAssay(scheme) ? '本步没有投料物料，不能发起投料前核对' : '缺少化验物料'
+      }}</text>
+    </view>
     <view v-if="itemCandidates.length" class="card">
       <text class="section">化验物料</text>
-      <view v-if="itemCandidates.length > 1" class="item-list">
+      <view v-if="itemCandidates.length > 1 && !lockedItemId" class="item-list">
         <view
           v-for="row in itemCandidates"
           :key="row.itemId"
@@ -53,7 +59,7 @@ import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 import { stepAssaySchemes } from '@/utils/qcProcessConfig'
 import { pendingRecordForScheme, latestRecordForScheme } from '@/utils/batchExecution'
-import { assayItemCandidatesForStep, assayItemLabel } from '@/utils/processDefaultOutputs'
+import { assayItemCandidatesForStep, assayItemLabel, isFeedCheckAssay } from '@/utils/processDefaultOutputs'
 
 const orderId = ref('')
 const stepNo = ref(1)
@@ -63,9 +69,14 @@ const user = ref(getUser())
 const sampleLocation = ref('')
 const submitting = ref(false)
 const itemId = ref('')
+const lockedItemId = ref('')
 const selectedItemIds = ref([])
 
-const itemCandidates = computed(() => assayItemCandidatesForStep(step.value, order.value))
+const itemCandidates = computed(() => {
+  const rows = assayItemCandidatesForStep(step.value, order.value, scheme.value)
+  if (!lockedItemId.value) return rows
+  return rows.filter((row) => row.itemId === lockedItemId.value)
+})
 const selectedItemLabel = computed(() => {
   const hit = itemCandidates.value.find((row) => row.itemId === itemId.value) || itemCandidates.value[0]
   return assayItemLabel(hit)
@@ -106,6 +117,8 @@ onLoad((query) => {
   orderId.value = query.id || ''
   stepNo.value = Number(query.stepNo || 1)
   schemeId.value = query.schemeId || ''
+  lockedItemId.value = decodeURIComponent(query.itemId || '')
+  itemId.value = lockedItemId.value
 })
 
 onShow(() => {
@@ -132,7 +145,7 @@ function reload() {
   if (!itemId.value && itemCandidates.value.length === 1) {
     itemId.value = itemCandidates.value[0].itemId
   }
-  if (itemCandidates.value.length > 1) {
+  if (itemCandidates.value.length > 1 && !lockedItemId.value) {
     selectedItemIds.value = selectedItemIds.value.filter((id) => !itemPending(id))
     if (itemCandidates.value.every((row) => itemPending(row.itemId))) {
       uni.showToast({ title: '已有待检单，请勿重复发起', icon: 'none' })
@@ -163,9 +176,18 @@ function startAssay() {
     return
   }
   const targets =
-    itemCandidates.value.length > 1
+    itemCandidates.value.length > 1 && !lockedItemId.value
       ? selectedItemIds.value
-      : [itemId.value || itemCandidates.value[0]?.itemId].filter(Boolean)
+      : [itemId.value || lockedItemId.value || itemCandidates.value[0]?.itemId].filter(Boolean)
+  if (!itemCandidates.value.length) {
+    uni.showToast({
+      title: isFeedCheckAssay(scheme.value)
+        ? '本步没有投料物料，不能发起投料前核对'
+        : '缺少化验物料',
+      icon: 'none',
+    })
+    return
+  }
   if (!targets.length) {
     uni.showToast({ title: '请选择化验物料', icon: 'none' })
     return
