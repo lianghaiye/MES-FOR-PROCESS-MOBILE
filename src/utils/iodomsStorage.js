@@ -28,7 +28,8 @@ export function getProcessConfigs() {
 }
 
 export function getProcessByName(name) {
-  return getProcessConfigs().find((p) => p.name === name && p.status === '使用中') || null
+  const list = getProcessConfigs().filter((p) => p.name === name)
+  return list.find((p) => p.status === '使用中') || list[0] || null
 }
 
 export function getDefectItemsByIds(ids = []) {

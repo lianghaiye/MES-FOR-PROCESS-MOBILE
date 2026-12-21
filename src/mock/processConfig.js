@@ -58,8 +58,10 @@ export function getProcessById(id) {
 export function getProcessByName(name) {
   const key = String(name || '').trim()
   if (!key) return null
-  const list = ensureCache().filter((p) => p.name === key && p.status === '使用中')
-  if (!list.length) return null
+  const matched = ensureCache().filter((p) => p.name === key)
+  if (!matched.length) return null
+  const active = matched.filter((p) => p.status === '使用中')
+  const list = active.length ? active : matched
   return list.find((p) => Array.isArray(p.qcConfigs) && p.qcConfigs.length) || list[0]
 }
 
