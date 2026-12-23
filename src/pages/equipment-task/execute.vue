@@ -373,6 +373,7 @@ import {
   finishRepairOrderMobile,
   listEnabledSpareParts,
   isLinePending,
+  repairDeviceText,
 } from '@/mock/equipmentTask'
 import {
   CHECK_ITEM_CONCLUSION,
@@ -570,7 +571,7 @@ const headerRows = computed(() => {
   if (!r) return []
   if (isRepair.value) {
     return [
-      { label: '设备', value: `${r.deviceCode || ''} ${r.deviceName || ''}`.trim() || '—' },
+      { label: '设备', value: repairDeviceText(r) },
       { label: '来源', value: r.source || '—' },
       { label: '状态', value: r.status || '—' },
     ]

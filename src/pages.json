@@ -18,6 +18,12 @@
       }
     },
     {
+      "path": "pages/batch-scan/index",
+      "style": {
+        "navigationBarTitleText": "扫批次码"
+      }
+    },
+    {
       "path": "pages/batch-order/index",
       "style": {
         "navigationBarTitleText": "批次指令",
@@ -95,6 +101,25 @@
       "path": "pages/shift-energy/form",
       "style": {
         "navigationBarTitleText": "交班填报"
+      }
+    },
+    {
+      "path": "pages/shift-handover/index",
+      "style": {
+        "navigationBarTitleText": "交接班",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/shift-handover/form",
+      "style": {
+        "navigationBarTitleText": "交接班填报"
+      }
+    },
+    {
+      "path": "pages/shift-handover/detail",
+      "style": {
+        "navigationBarTitleText": "交接班详情"
       }
     },
     {

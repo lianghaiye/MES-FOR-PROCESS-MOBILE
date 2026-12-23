@@ -21,6 +21,7 @@ export {
   listEnabledSpareParts,
   formatSpareUsageLine,
   isLinePending,
+  repairDeviceText,
 } from '@/utils/equipmentTaskBridge'
 
 export {

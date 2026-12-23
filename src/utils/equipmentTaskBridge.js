@@ -17,6 +17,27 @@ import {
 
 export const EQUIPMENT_STORAGE_KEY = 'i_doms_equipment_v1'
 
+function repairOrDeviceCodeMatch(row, deviceCode) {
+  const code = String(deviceCode || '')
+    .trim()
+    .toLowerCase()
+  if (!code) return true
+  const lines = Array.isArray(row?.lines) ? row.lines : []
+  if (lines.some((line) => String(line?.deviceCode || '').trim().toLowerCase() === code)) return true
+  return String(row?.deviceCode || '')
+    .trim()
+    .toLowerCase() === code
+}
+
+export function repairDeviceText(row = {}) {
+  const lines = Array.isArray(row.lines) && row.lines.length ? row.lines : [row]
+  const text = lines
+    .map((line) => `${line.deviceCode || ''} ${line.deviceName || ''}`.trim())
+    .filter(Boolean)
+    .join('、')
+  return text || '—'
+}
+
 export const EQ_BIZ_TYPE = {
   INSPECTION: 'inspection',
   PATROL: 'patrol',
@@ -500,7 +521,7 @@ export function getEquipmentTaskList(filters = {}) {
 
   // 扫码设备：精确匹配编码（巡检已在上方按工单处理）
   if (deviceCode && bizType !== EQ_BIZ_TYPE.PATROL) {
-    rows = rows.filter((r) => String(r.deviceCode || '').trim().toLowerCase() === deviceCode)
+    rows = rows.filter((r) => repairOrDeviceCodeMatch(r, deviceCode))
   }
 
   if (statusTab === 'pending') {
@@ -511,10 +532,14 @@ export function getEquipmentTaskList(filters = {}) {
 
   if (keyword) {
     rows = rows.filter((r) => {
+      const lineText = (Array.isArray(r.lines) ? r.lines : [])
+        .map((line) => `${line.deviceCode || ''} ${line.deviceName || ''}`)
+        .join(' ')
       const hay = [
         r.orderNo,
         r.deviceCode,
         r.deviceName,
+        lineText,
         r.faultDesc,
         r.planName,
         r.standardName,
@@ -966,11 +991,19 @@ export function claimRepairOrder(id) {
   order.status = REPAIR_DOING
   order.updatedAt = nowText()
   order.updater = operator
-  const device = (state.devices || []).find((d) => d.id === order.deviceId)
-  if (device && (device.status === '在用' || device.status === '闲置')) {
-    device.status = '维修中'
-    device.updatedAt = nowText()
-  }
+  const deviceIds = new Set()
+  ;(Array.isArray(order.lines) ? order.lines : []).forEach((line) => {
+    const id = String(line?.deviceId || '').trim()
+    if (id) deviceIds.add(id)
+  })
+  if (order.deviceId) deviceIds.add(String(order.deviceId).trim())
+  deviceIds.forEach((id) => {
+    const device = (state.devices || []).find((d) => d.id === id)
+    if (device && (device.status === '在用' || device.status === '闲置' || device.status === '故障')) {
+      device.status = '维修中'
+      device.updatedAt = nowText()
+    }
+  })
   saveEquipmentState(state)
   return { ok: true, order }
 }

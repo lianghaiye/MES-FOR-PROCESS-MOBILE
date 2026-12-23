@@ -331,6 +331,20 @@ export function createInboundFromQcTask(task) {
   }
 }
 
+export function findInboundLineByBatchNo(batchNo) {
+  const no = String(batchNo || '').trim()
+  if (!no) return null
+  const orders = loadInboundOrders()
+  for (const order of orders) {
+    const line = (order.lineItems || []).find((row) => {
+      if (String(row.barcodeBatchNo || '') === no) return true
+      return (row.batchNos || []).some((item) => String(item) === no)
+    })
+    if (line) return { order, line }
+  }
+  return null
+}
+
 export function getInboundOrderById(id) {
   if (!id) return null
   return loadInboundOrders().find((o) => o.id === id) || null

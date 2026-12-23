@@ -98,6 +98,12 @@ function loadBatches() {
   return Array.isArray(parsed?.batches) ? parsed.batches : []
 }
 
+export function findStockBatchByNo(batchNo) {
+  const no = String(batchNo || '').trim()
+  if (!no) return null
+  return loadBatches().find((row) => String(row.batchNo || '') === no) || null
+}
+
 function saveBatches(batches) {
   writeStore(BATCH_STORAGE_KEY, { batches })
 }
@@ -522,7 +528,10 @@ export function resolveScanToLines(warehouse, scannedCode) {
   const wh = String(warehouse || '').trim()
   const batches = loadBatches().filter((b) => {
     if (wh && String(b.warehouse || '') !== wh) return false
-    return String(b.itemCode || '') === code || String(b.batchNo || '') === code
+    const parsedNo = String(code || '').includes('|')
+      ? String(code).slice(0, String(code).lastIndexOf('|')).trim()
+      : code
+    return String(b.itemCode || '') === parsedNo || String(b.batchNo || '') === parsedNo
   })
   if (batches.length) {
     return {

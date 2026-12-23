@@ -251,6 +251,7 @@ import {
   listPatrolRouteProgress,
   isLinePending,
   formatSpareUsageLine,
+  repairDeviceText,
 } from '@/mock/equipmentTask'
 
 const id = ref('')
@@ -292,7 +293,7 @@ const headerRows = computed(() => {
   if (!r) return []
   if (isRepair.value) {
     return [
-      { label: '设备', value: `${r.deviceCode || ''} ${r.deviceName || ''}`.trim() || '—' },
+      { label: '设备', value: repairDeviceText(r) },
       { label: '来源', value: r.source || '—' },
       { label: '来源单号', value: r.sourceOrderNo || '—' },
       { label: '报修人', value: r.reporter || '—' },

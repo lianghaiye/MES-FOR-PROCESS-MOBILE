@@ -468,6 +468,12 @@ export function previewFeedFifo(itemId, qty, locationId, options = {}) {
   })
 }
 
+export function getBatchByNo(batchNo) {
+  const no = String(batchNo || '').trim()
+  if (!no) return null
+  return ensure().batches.find((row) => row.batchNo === no) || null
+}
+
 export function explainScan(batchNo, itemId, options = {}) {
   const batch = ensure().batches.find((row) => row.batchNo === batchNo)
   if (!batch) return { ok: false, message: '没有这个批次号' }

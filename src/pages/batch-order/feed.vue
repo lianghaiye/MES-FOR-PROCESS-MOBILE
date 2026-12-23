@@ -149,6 +149,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
+import { parseBatchQrPayload } from '@/utils/batchQr'
 import {
   explainScan,
   FEED_DEDUCT_MODES,
@@ -339,7 +340,8 @@ function scan() {
 }
 
 function matchScan() {
-  const code = scanText.value.trim()
+  const parsed = parseBatchQrPayload(scanText.value)
+  const code = parsed.batchNo
   if (!code) return
   const result = explainScan(code, line.value?.itemId, {
     source: feedSource.value,

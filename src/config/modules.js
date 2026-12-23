@@ -10,6 +10,15 @@ export const workbenchModules = [
     placeholder: false,
   },
   {
+    key: 'batch-scan',
+    title: '扫批次码',
+    desc: '扫码查看批次号、库存数量、含量与批次属性',
+    icon: '📷',
+    color: '#1677ff',
+    path: '/pages/batch-scan/index',
+    placeholder: false,
+  },
+  {
     key: 'equipment-task',
     title: '设备任务',
     desc: '点检、巡检、保养与维修',
@@ -25,6 +34,15 @@ export const workbenchModules = [
     icon: '⚡',
     color: '#fa8c16',
     path: '/pages/shift-energy/index',
+    placeholder: false,
+  },
+  {
+    key: 'shift-handover',
+    title: '交接班',
+    desc: '交班提交、接班确认和遗留事项',
+    icon: '🔁',
+    color: '#307068',
+    path: '/pages/shift-handover/index',
     placeholder: false,
   },
   {

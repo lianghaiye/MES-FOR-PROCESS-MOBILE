@@ -78,6 +78,7 @@ import {
   getEquipmentTaskTabCounts,
   isLinePending,
   listPatrolRouteProgress,
+  repairDeviceText,
 } from '@/mock/equipmentTask'
 import { parseDeviceQrPayload } from '@/utils/equipmentDeviceQr'
 
@@ -155,7 +156,7 @@ function assignDisplay(item) {
 function summaryRows(item) {
   if (bizType.value === EQ_BIZ_TYPE.REPAIR) {
     return [
-      { label: '设备', value: `${item.deviceCode || ''} ${item.deviceName || ''}`.trim() || '—' },
+      { label: '设备', value: repairDeviceText(item) },
       { label: '来源', value: item.source || '—' },
       { label: '故障', value: item.faultDesc || '—' },
       { label: '维修人', value: item.handler || '待接单' },
