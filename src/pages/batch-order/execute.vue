@@ -175,8 +175,8 @@
           预期 {{ outputExpectText(output) }}
           <text v-if="output.destination"> · 计划 {{ output.destination }}</text>
         </text>
-        <text v-if="downstreamHint(output)" class="hint">{{ downstreamHint(output) }}</text>
-        <text v-if="spawnableCount(output)" class="posted-total">可开下游 {{ spawnableCount(output) }} 笔</text>
+        <text v-if="spawnBranchOrderEnabled && downstreamHint(output)" class="hint">{{ downstreamHint(output) }}</text>
+        <text v-if="spawnBranchOrderEnabled && spawnableCount(output)" class="posted-total">可开下游 {{ spawnableCount(output) }} 笔</text>
         <text class="posted-total">累计已产 {{ outputPostedTotal(output) }}</text>
         <view v-if="outputPostings(output).length" class="feed-log">
           <view class="feed-log-head" @tap="toggleOutputLog(output.id)">
@@ -198,7 +198,7 @@
               <text v-else class="feed-log-meta">
                 含量 {{ outputContentText(row) }}
                 <text v-if="row.operator"> · {{ row.operator }}</text>
-                <text v-if="row.branchBatchNo"> · 下游 {{ row.branchBatchNo }}</text>
+                <text v-if="spawnBranchOrderEnabled && row.branchBatchNo"> · 下游 {{ row.branchBatchNo }}</text>
                 <text v-if="canPatchOutput(row)" class="assay-doc-link" @tap="startOutputPatch(row)"> 补含量</text>
               </text>
             </view>
@@ -206,7 +206,7 @@
         </view>
         <view v-if="operable && order.status === 'running'" class="actions">
           <button
-            v-if="!order.productionRouteId && output.downstreamSpawnEnabled && outputPostings(output).length"
+            v-if="spawnBranchOrderEnabled && !order.productionRouteId && output.downstreamSpawnEnabled && outputPostings(output).length"
             class="btn-sm"
             size="mini"
             @tap="goSpawn(output)"
@@ -263,7 +263,7 @@
       </view>
     </view>
 
-    <view v-if="stepSpawned.length" class="card">
+    <view v-if="spawnBranchOrderEnabled && stepSpawned.length" class="card">
       <text class="section">本步下游指令</text>
       <view
         v-for="item in stepSpawned"
@@ -294,10 +294,10 @@
 
 <script setup>
 import { ref, computed, reactive } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import StatusTag from '@/components/StatusTag.vue'
 import { statusColor } from '@/utils/nav'
-import { getOrder, getVisibleOrder, isBatchStepSequential, patchFeedContent, patchOutputContent, postedSpawnState, removeUnplannedFeedLine, resolveFeedSourceForItem } from '@/store/batchOrderStore'
+import { BATCH_EXECUTION_EVENT, getOrder, getVisibleOrder, isBatchStepSequential, patchFeedContent, patchOutputContent, postedSpawnState, removeUnplannedFeedLine, resolveFeedSourceForItem } from '@/store/batchOrderStore'
 import { getQcById } from '@/utils/qcTaskBridge'
 import {
   ORDER_STATUS_LABEL,
@@ -306,6 +306,7 @@ import {
   isStepConfirmed,
   OUTPUT_DISPOSITION_LABEL,
   latestRecordForScheme,
+  feedMatchesLine,
   listFeedPostings,
   outputExpectedQty,
   referenceText,
@@ -316,6 +317,9 @@ import { canOperateStep, orderVisibleToUser, stepPositionNames } from '@/utils/b
 import { getUser, isLoggedIn } from '@/utils/auth'
 import { stepAssaySchemes } from '@/utils/qcProcessConfig'
 import { assayItemLabel } from '@/utils/processDefaultOutputs'
+import { isSpawnBranchOrderEnabled } from '@/config/featureFlags'
+
+const spawnBranchOrderEnabled = isSpawnBranchOrderEnabled()
 
 const orderId = ref('')
 const stepNo = ref(1)
@@ -379,9 +383,19 @@ const confirmEntryHint = computed(() => {
   return '进入确认页填写批记录。确认后不能再记过程实绩。'
 })
 
+function onStoreChanged() {
+  if (!orderId.value) return
+  reload()
+}
+
 onLoad((query) => {
   orderId.value = query.id || ''
   stepNo.value = Number(query.stepNo || 1)
+  uni.$on(BATCH_EXECUTION_EVENT, onStoreChanged)
+})
+
+onUnload(() => {
+  uni.$off(BATCH_EXECUTION_EVENT, onStoreChanged)
 })
 
 onShow(() => {
@@ -418,7 +432,7 @@ function assertOperable() {
 }
 
 function linePosted(line) {
-  return (order.value?.feeds || []).some((feed) => feed.lineId === line.id && feed.stepNo === line.stepNo)
+  return (order.value?.feeds || []).some((feed) => feedMatchesLine(feed, line))
 }
 
 function schemeLatest(scheme) {

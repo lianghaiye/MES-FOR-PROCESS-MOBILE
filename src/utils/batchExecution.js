@@ -5,7 +5,7 @@ import {
   batchStepConfirmRequiresFeed,
   batchStepConfirmRequiresOutput,
 } from './businessRuleBridge.js'
-import { normalizeDownstreamSpawn, outputAssaySpawnBlock } from './downstreamSpawn.js'
+import { hasDownstreamSpawnConfig, normalizeDownstreamSpawn, outputAssaySpawnBlock } from './downstreamSpawn.js'
 import { qtyInUnit } from './productionUnit.js'
 import { routeUpstreamError } from './routeInstruction.js'
 import { ensureStepAssaySchemes, stepAssaySchemes } from './qcProcessConfig.js'
@@ -15,6 +15,11 @@ import {
   recordAssayItemKey,
   resolveAssayCatalogItem,
 } from './processDefaultOutputs.js'
+import {
+  isFreshFeedBatchAllowed,
+  isFreshFeedLocationAllowed,
+  listFreshFeedWarehouses,
+} from './feedDirectDeduct.js'
 
 export const ORDER_STATUS_LABEL = {
   pending_release: '待下发',
@@ -127,6 +132,18 @@ export function normalizeFeedDeductMode(value) {
   return FEED_DEDUCT_MODES.BATCH_PICK
 }
 
+function batchMatchesFeedLocation(batch, locationId, locations) {
+  const want = String(locationId || '').trim()
+  if (!want) return true
+  const got = String(batch?.locationId || '').trim()
+  if (got === want) return true
+  const wantLoc = (locations || []).find((row) => row.id === want)
+  const gotLoc = (locations || []).find((row) => row.id === got)
+  const wantName = String(wantLoc?.name || '').trim()
+  const gotName = String(gotLoc?.name || batch?.locationName || batch?.warehouse || '').trim()
+  return Boolean(wantName && gotName && wantName === gotName)
+}
+
 export function listFeedableBatches(batches, itemId, today, options = {}) {
   const locationId = String(options.locationId || '').trim()
   const source = normalizeFeedSource(options.source)
@@ -142,7 +159,10 @@ export function listFeedableBatches(batches, itemId, today, options = {}) {
         })
       )
         return false
-      if (locationId && String(batch.locationId || '').trim() !== locationId) return false
+      if (locationId && !batchMatchesFeedLocation(batch, locationId, options.locations)) return false
+      if (source === FEED_SOURCES.FRESH && options.order) {
+        if (!isFreshFeedBatchAllowed(batch, options.locations, options.order)) return false
+      }
       return true
     })
     .sort((a, b) => {
@@ -156,18 +176,42 @@ export function listFeedableBatches(batches, itemId, today, options = {}) {
 /** 某物料可走库位 FEFO 的来源仓/罐（带可扣量） */
 export function listFeedSourceLocations(batches, locations, itemId, today, options = {}) {
   const source = normalizeFeedSource(options.source)
-  const feedable = listFeedableBatches(batches, itemId, today, { source })
+  const feedable = listFeedableBatches(batches, itemId, today, {
+    source,
+    order: options.order,
+    locations,
+  })
   const qtyByLoc = new Map()
+  const qtyByName = new Map()
   feedable.forEach((batch) => {
     const id = String(batch.locationId || '').trim()
-    if (!id) return
-    qtyByLoc.set(id, round3((qtyByLoc.get(id) || 0) + Number(batch.qty || 0)))
+    const name = String(batch.locationName || batch.warehouse || '').trim()
+    const qty = Number(batch.qty || 0)
+    if (id) qtyByLoc.set(id, round3((qtyByLoc.get(id) || 0) + qty))
+    if (name) qtyByName.set(name, round3((qtyByName.get(name) || 0) + qty))
   })
+  const locQty = (loc) =>
+    qtyByLoc.get(loc.id) || qtyByName.get(String(loc.name || '').trim()) || 0
   const unit = feedable[0]?.unit || ''
-  return (locations || [])
-    .filter((loc) => qtyByLoc.has(loc.id))
+  const merged = [...(locations || [])]
+  if (source === FEED_SOURCES.FRESH && options.order) {
+    const seen = new Set(merged.map((row) => row.id))
+    const seenNames = new Set(merged.map((row) => row.name))
+    listFreshFeedWarehouses(options.order).forEach((wh) => {
+      if (seen.has(wh.id) || seenNames.has(wh.name)) return
+      merged.push({ id: wh.id, name: wh.name, kind: 'silo' })
+    })
+  }
+  return merged
+    .filter((loc) => {
+      if (!(locQty(loc) > 0)) return false
+      if (source === FEED_SOURCES.FRESH && options.order) {
+        return isFreshFeedLocationAllowed(loc, options.order)
+      }
+      return true
+    })
     .map((loc) => {
-      const qty = qtyByLoc.get(loc.id) || 0
+      const qty = locQty(loc)
       const kindLabel = loc.kind === 'tank' ? '储罐' : '仓库'
       const unitText = unit ? ` ${unit}` : ''
       return {
@@ -191,7 +235,23 @@ export function planFeedFifoAllocations(batches, itemId, qty, today, options = {
   const locationId = String(options.locationId || '').trim()
   if (!locationId) throw new Error('请选择来源库位（储罐/仓库）')
   const source = normalizeFeedSource(options.source)
-  const candidates = listFeedableBatches(batches, itemId, today, { locationId, source })
+  if (source === FEED_SOURCES.FRESH && options.order) {
+    const loc =
+      (options.locations || []).find((row) => row.id === locationId) || {
+        id: locationId,
+        name: options.locationName || '',
+        kind: 'silo',
+      }
+    if (!isFreshFeedLocationAllowed(loc, options.order)) {
+      throw new Error('未开启仓库直扣时，线边新料只能从本工作中心绑定的线边仓或储罐扣减')
+    }
+  }
+  const candidates = listFeedableBatches(batches, itemId, today, {
+    locationId,
+    source,
+    order: options.order,
+    locations: options.locations,
+  })
   const sample = candidates[0] || (batches || []).find((row) => row.itemId === itemId)
   const name = sample?.itemName || itemId || '物料'
   const locName =
@@ -371,12 +431,19 @@ export function latestSample(order, stepNo, pointCode) {
 
 export function calculatedQty(line, order, batch, step) {
   if (!line) return null
-  if (line.calcMode === 'qty' || line.calcMode === 'ratio') return referenceQty(line, order)
+  if (line.calcMode === 'qty' || line.calcMode === 'ratio') {
+    const ref = referenceQty(line, order)
+    if (ref == null) return null
+    const fraction = contentFraction(batch?.content)
+    if (fraction == null || !(fraction < 1)) return ref
+    return round3(ref / fraction)
+  }
   if (line.calcMode === 'content') {
     const ref = referenceQty(line, order)
     const fraction = contentFraction(batch?.content)
     if (ref == null || fraction == null) return null
-    return round3(ref / fraction)
+    const assumed = contentFraction(line.assumedContent)
+    return round3((ref * (assumed == null ? 1 : assumed)) / fraction)
   }
   if (line.calcMode === 'assay') {
     const sample = latestSample(order, line.stepNo, line.assayPointCode)
@@ -870,6 +937,9 @@ export function applyPostFeed(state, input, today) {
     stepNo: step.stepNo,
   })
   if (reason) throw new Error(reason)
+  if (feedSource === FEED_SOURCES.FRESH && !isFreshFeedBatchAllowed(batch, state.locations, order)) {
+    throw new Error('未开启仓库直扣时，线边新料只能从本工作中心绑定的线边仓或储罐扣减')
+  }
   if (feedSource === FEED_SOURCES.HOLD || batch?.status === 'await_hold_feed') {
     const donor = findOrder(state, batch.sourceId) || order
     const posted = (donor.outputsPosted || []).find((row) => row.batchId === batch.id)
@@ -954,6 +1024,8 @@ export function applyPostFeedByLocation(state, input, today) {
     locationId,
     locationName: locMeta?.name || '',
     source: feedSource,
+    order,
+    locations: state.locations || [],
   })
   const round = nextFeedRound(order, step.stepNo, draftLine, input.unplanned)
   // FEFO 盲投：允许含量后补，不因批次缺含量卡住
@@ -1264,8 +1336,8 @@ export function outputDispositionOptions() {
 export function defaultOutputDisposition(role, itemName, output) {
   if (role === 'recycle') return 'reuse'
   if (role === 'waste') return 'scrap'
-  // 单配方：产出行配置了开下游 → 默认下游待投
-  if (output?.downstreamSpawnEnabled || (output?.downstreamFormulaIds || []).length) {
+  // 单配方：产出行配置了开下游 → 默认下游待投（功能关闭时不走这条）
+  if (hasDownstreamSpawnConfig(output)) {
     return 'hold_feed'
   }
   if (role === 'co' || role === 'by') return 'reuse'
@@ -1615,7 +1687,11 @@ export function listUnplannedItemOptions(order, batches, stepNo, today, options 
   ;(order?.feedLines || []).forEach((line) => {
     if (plannedIds.has(line.itemId) || seen.has(line.itemId)) return
     seen.add(line.itemId)
-    const available = listFeedableBatches(batches, line.itemId, today, { source }).reduce(
+    const available = listFeedableBatches(batches, line.itemId, today, {
+      source,
+      order,
+      locations: options.locations,
+    }).reduce(
       (sum, batch) => sum + Number(batch.qty || 0),
       0,
     )
@@ -1633,7 +1709,11 @@ export function listUnplannedItemOptions(order, batches, stepNo, today, options 
 
   const stock = []
   const qtyByLoc = new Map()
-  listFeedableBatches(batches, '', today, { source }).forEach((batch) => {
+  listFeedableBatches(batches, '', today, {
+    source,
+    order,
+    locations: options.locations,
+  }).forEach((batch) => {
     if (plannedIds.has(batch.itemId) || seen.has(batch.itemId)) return
     const locationId = String(batch.locationId || '').trim()
     const key = `${batch.itemId}@@${locationId}`
@@ -1665,11 +1745,23 @@ export function feedDeductModeLabel(mode) {
   return mode === FEED_DEDUCT_MODES.LOCATION_FIFO ? '库位近效先出' : '自主选批'
 }
 
+/** 过账是否属于该投料行：优先 lineId，旧数据没有行号时按同一步物料归集 */
+export function feedMatchesLine(feed, line) {
+  if (!feed || !line) return false
+  if (Number(feed.stepNo) !== Number(line.stepNo)) return false
+  if (feed.lineId) return feed.lineId === line.id
+  return Boolean(line.itemId) && feed.itemId === line.itemId
+}
+
 /** 投料过账流水（整单或按步/行过滤），按时间升序 */
 export function listFeedPostings(order, { stepNo, lineId, unplannedOnly } = {}) {
+  const line =
+    lineId != null && lineId !== ''
+      ? (order?.feedLines || []).find((row) => row.id === lineId) || { id: lineId, stepNo, itemId: '' }
+      : null
   const rows = (order?.feeds || []).filter((feed) => {
     if (stepNo != null && Number(feed.stepNo) !== Number(stepNo)) return false
-    if (lineId != null && lineId !== '' && feed.lineId !== lineId) return false
+    if (line && !feedMatchesLine(feed, { ...line, stepNo: line.stepNo ?? stepNo })) return false
     if (unplannedOnly && !feed.unplanned) return false
     return true
   })

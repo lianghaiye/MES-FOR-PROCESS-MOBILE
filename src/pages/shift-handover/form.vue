@@ -21,6 +21,18 @@
         </picker>
       </view>
       <view class="field">
+        <text class="label">装置工况</text>
+        <textarea v-model="form.conditionNote" class="textarea" placeholder="无异常填「无」" />
+      </view>
+      <view class="field">
+        <text class="label">报警</text>
+        <textarea v-model="form.alarmNote" class="textarea" placeholder="无报警填「无」" />
+      </view>
+      <view class="field">
+        <text class="label">作业许可</text>
+        <textarea v-model="form.permitNote" class="textarea" placeholder="无许可填「无」" />
+      </view>
+      <view class="field">
         <text class="label">备注</text>
         <textarea v-model="form.remark" class="textarea" placeholder="选填" />
       </view>
@@ -29,7 +41,20 @@
     <view class="card">
       <text class="section">本班状态</text>
       <text class="hint">执行中批次 {{ (form.facts.runningOrders || []).length }}，待质检 {{ (form.facts.pendingQc || []).length }}，待处置产出 {{ (form.facts.pendingOutputs || []).length }}</text>
+      <text class="hint">过程参数 {{ (form.facts.processParams || []).length }}，罐体液位 {{ (form.facts.tankLevels || []).length }}，点检巡检异常 {{ (form.facts.checkIssues || []).length }}</text>
       <text class="hint">{{ form.facts.reportSummary?.filled ? '已带出本班班报摘要' : '本班尚未填报班报，仍可提交' }}</text>
+      <view v-for="item in form.facts.processParams || []" :key="item.key" class="fact-row">
+        <text>{{ item.batchNo }} · {{ item.name }}</text>
+        <text>{{ item.value ?? '—' }} {{ item.unit || '' }} {{ item.over ? '超限' : '' }}</text>
+      </view>
+      <view v-for="item in form.facts.tankLevels || []" :key="item.id" class="fact-row">
+        <text>{{ item.name }}</text>
+        <text>{{ item.level ?? '—' }} / {{ item.capacity ?? '—' }} {{ item.unit || '' }}</text>
+      </view>
+      <view v-for="item in form.facts.checkIssues || []" :key="item.id" class="fact-row">
+        <text>{{ item.kind }} {{ item.deviceName }}</text>
+        <text>{{ item.conclusion }}</text>
+      </view>
       <button class="btn-plain" size="mini" @tap="reloadFacts">刷新本班状态</button>
     </view>
 
@@ -72,6 +97,9 @@ const form = reactive({
   workCenterId: empty.workCenterId,
   leftovers: empty.leftovers,
   remark: '',
+  conditionNote: '',
+  alarmNote: '',
+  permitNote: '',
   facts: empty.facts,
 })
 
@@ -101,6 +129,9 @@ onLoad((query) => {
   form.workCenterId = row.workCenterId
   form.leftovers = (row.leftovers || []).map((item) => ({ ...item }))
   form.remark = row.remark || ''
+  form.conditionNote = row.conditionNote || ''
+  form.alarmNote = row.alarmNote || ''
+  form.permitNote = row.permitNote || ''
   form.facts = row.facts || collectHandoverFacts(row.date, row.shift, row.workCenterId)
   uni.setNavigationBarTitle({ title: '编辑交接班' })
 })
@@ -141,6 +172,11 @@ function addLeftover() {
 
 function save(submit) {
   try {
+    if (submit) {
+      if (!String(form.conditionNote || '').trim()) throw new Error('请填写装置工况，无异常填「无」')
+      if (!String(form.alarmNote || '').trim()) throw new Error('请填写报警，无报警填「无」')
+      if (!String(form.permitNote || '').trim()) throw new Error('请填写作业许可，无许可填「无」')
+    }
     const row = saveShiftHandover(form, editingId.value)
     if (submit) submitShiftHandover(row.id)
     uni.showToast({ title: submit ? '已提交' : '保存成功', icon: 'success' })
@@ -203,6 +239,12 @@ function save(submit) {
   margin: 8rpx 0;
   color: $text-secondary;
   font-size: 24rpx;
+}
+.fact-row {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12rpx;
+  font-size: 26rpx;
 }
 .leftover {
   margin-top: 16rpx;

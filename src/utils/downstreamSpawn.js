@@ -6,6 +6,7 @@
  */
 
 import { getDownstreamFormula } from '../mock/downstreamFormulas.js'
+import { isSpawnBranchOrderEnabled as readSpawnBranchOrderFlag } from '../config/featureFlags.js'
 import { resolveAssaySchemesForStep } from './qcProcessConfig.js'
 
 function round3(value) {
@@ -19,9 +20,8 @@ export const DOWNSTREAM_SPAWN_MODE = {
   AUTO: 'auto',
 }
 
-export function isSpawnBranchOrderEnabled(state) {
-  const mode = state?.branchHandleMode || 'both'
-  return mode === 'spawn_order' || mode === 'both'
+export function isSpawnBranchOrderEnabled() {
+  return readSpawnBranchOrderFlag()
 }
 
 export function listDownstreamFormulaIds(source = {}) {
@@ -58,8 +58,8 @@ export function normalizeDownstreamSpawn(source = {}) {
   }
 }
 
-export function hasDownstreamSpawnConfig(row = {}, state) {
-  if (!isSpawnBranchOrderEnabled(state)) return false
+export function hasDownstreamSpawnConfig(row = {}) {
+  if (!isSpawnBranchOrderEnabled()) return false
   const cfg = normalizeDownstreamSpawn(row)
   return cfg.downstreamSpawnEnabled && cfg.downstreamFormulaIds.length > 0
 }
@@ -345,6 +345,7 @@ export function createBranchOrderFromOutputs(
     getTask,
   } = {},
 ) {
+  if (!isSpawnBranchOrderEnabled()) throw new Error('当前未开启下游指令')
   const parent = (state.orders || []).find((row) => row.id === parentOrderId)
   if (!parent) throw new Error('主线批次指令不存在')
   const ids = [...new Set((Array.isArray(batchIds) ? batchIds : []).map((id) => String(id || '').trim()).filter(Boolean))]

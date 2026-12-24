@@ -1,5 +1,5 @@
 <template>
-  <view v-if="order" class="page">
+  <view v-if="order && spawnEnabled" class="page">
     <view class="card">
       <text class="section">{{ titleText }}</text>
       <text class="hint">勾选同一种物料后，按下游基准批量开槽。够几槽开几张，不够一槽的留在这里，可以等后面的产出再合。</text>
@@ -60,6 +60,7 @@ import { canMergeSpawnOutputs, intersectDownstreamFormulaIds, outputDownstreamRe
 import { OUTPUT_DISPOSITION_LABEL } from '@/utils/batchExecution'
 import { getQcById } from '@/utils/qcTaskBridge'
 import { isLoggedIn } from '@/utils/auth'
+import { isSpawnBranchOrderEnabled } from '@/config/featureFlags'
 
 const orderId = ref('')
 const stepNo = ref(0)
@@ -68,6 +69,7 @@ const order = ref(null)
 const selectedIds = ref([])
 const spawnOpen = ref(false)
 const spawnRecords = ref([])
+const spawnEnabled = isSpawnBranchOrderEnabled()
 
 const rows = computed(() =>
   (order.value?.outputsPosted || [])
@@ -118,6 +120,14 @@ onLoad((query) => {
 onShow(() => {
   if (!isLoggedIn()) {
     uni.reLaunch({ url: '/pages/login/index' })
+    return
+  }
+  if (!isSpawnBranchOrderEnabled()) {
+    uni.navigateBack({
+      fail() {
+        uni.redirectTo({ url: `/pages/batch-order/detail?id=${orderId.value}` })
+      },
+    })
     return
   }
   reload()

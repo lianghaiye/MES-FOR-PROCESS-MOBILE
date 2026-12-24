@@ -3,6 +3,7 @@
 import {
   createWebProductionRouteBatchSeed,
 } from './webProductionRouteBatchSeed.js'
+import { createMultiAssayDemoOrders } from './multiAssayDemoSeed.js'
 
 /** 与 Web 一致：阶段挂过程化验方案（非独立取样点直录） */
 function fullSteps() {
@@ -808,6 +809,7 @@ export function createBatchDemoSeed() {
   ]
 
   const orders = [
+    ...createMultiAssayDemoOrders(),
     {
       id: 'bo-light-toll',
       batchNo: 'QZ20261215001',

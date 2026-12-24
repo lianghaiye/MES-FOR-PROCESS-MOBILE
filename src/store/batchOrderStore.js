@@ -1,4 +1,5 @@
 import { createBatchDemoSeed } from '@/mock/batchOrderSeed'
+import { MULTI_ASSAY_DEMO_ORDER_IDS } from '@/mock/multiAssayDemoSeed'
 import { LEGACY_ROUTE_DEMO_IDS } from '@/mock/webProductionRouteBatchSeed'
 import { fillStepEquipment } from '@/mock/stepEquipment'
 import {
@@ -45,6 +46,7 @@ import {
   todayStamp,
 } from '@/utils/batchExecution'
 import { filterOutputLocations } from '@/utils/outputDestination'
+import { isFreshFeedBatchAllowed } from '@/utils/feedDirectDeduct'
 import { ensureStepAssaySchemes } from '@/utils/qcProcessConfig'
 import { canSeeAllOrders, filterOrdersForUser, firstOperableOpenStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import {
@@ -61,10 +63,23 @@ import { getUser } from '@/utils/auth'
 /** v7：回流料同样支持选批 / 库位 FEFO（两者皆可） */
 const STORAGE_KEY = 'mes_process_batch_execution_v7'
 
+/** 过账后通知仍留在栈里的执行页 / 详情页重读，避免同引用不刷新 */
+export const BATCH_EXECUTION_EVENT = 'mes-batch-execution-changed'
+
 let state = null
+let notifying = false
 
 function persist() {
   uni.setStorageSync(STORAGE_KEY, JSON.stringify(state))
+  if (notifying) return
+  notifying = true
+  try {
+    uni.$emit(BATCH_EXECUTION_EVENT)
+  } catch {
+    /* 页面未挂事件时忽略 */
+  } finally {
+    notifying = false
+  }
 }
 
 /** 已有本地数据时补演示指令和产出去向位置，不覆盖已做过的单 */
@@ -72,12 +87,58 @@ function ensureDemoExtras() {
   if (!state) return
   const seed = createBatchDemoSeed()
   let changed = false
-  ;['bo-output-ready', 'bo-coproduct-ready', 'bo-light-toll'].forEach((id) => {
-    if (!state.orders?.length || state.orders.some((row) => row.id === id)) return
-    const order = seed.orders.find((row) => row.id === id)
-    if (!order) return
-    state.orders.unshift(order)
-    changed = true
+  ;['bo-output-ready', 'bo-coproduct-ready', 'bo-light-toll', ...MULTI_ASSAY_DEMO_ORDER_IDS].forEach(
+    (id) => {
+      if (!state.orders?.length || state.orders.some((row) => row.id === id)) return
+      const order = seed.orders.find((row) => row.id === id)
+      if (!order) return
+      state.orders.unshift(JSON.parse(JSON.stringify(order)))
+      changed = true
+    },
+  )
+  // 已落本地的多物料演示单：补齐默认产出 / 投料行，方便直接看多选发起
+  MULTI_ASSAY_DEMO_ORDER_IDS.forEach((id) => {
+    const existing = (state.orders || []).find((row) => row.id === id)
+    const seeded = seed.orders.find((row) => row.id === id)
+    if (!existing || !seeded) return
+    ;(seeded.steps || []).forEach((seedStep) => {
+      const hit = (existing.steps || []).find((row) => Number(row.stepNo) === Number(seedStep.stepNo))
+      if (!hit) return
+      if (
+        (!Array.isArray(hit.defaultOutputs) || !hit.defaultOutputs.length) &&
+        Array.isArray(seedStep.defaultOutputs) &&
+        seedStep.defaultOutputs.length
+      ) {
+        hit.defaultOutputs = JSON.parse(JSON.stringify(seedStep.defaultOutputs))
+        hit.defaultOutputItemIds = [...(seedStep.defaultOutputItemIds || [])]
+        changed = true
+      }
+      if (
+        (!Array.isArray(hit.assaySchemes) || !hit.assaySchemes.length) &&
+        Array.isArray(seedStep.assaySchemes) &&
+        seedStep.assaySchemes.length
+      ) {
+        hit.assaySchemes = JSON.parse(JSON.stringify(seedStep.assaySchemes))
+        changed = true
+      }
+    })
+    ;(seeded.feedLines || []).forEach((line) => {
+      if (!Array.isArray(existing.feedLines)) existing.feedLines = []
+      const hit = existing.feedLines.find((row) => row.id === line.id)
+      if (!hit) {
+        existing.feedLines.push(JSON.parse(JSON.stringify(line)))
+        changed = true
+        return
+      }
+      // 演示单高酸水曾写成无库存的 high-acid-water，对不上 Web 物料 pi-al-high-acid
+      if (line.itemId && hit.itemId !== line.itemId) {
+        hit.itemId = line.itemId
+        hit.itemCode = line.itemCode || hit.itemCode
+        hit.itemName = line.itemName || hit.itemName
+        hit.unit = line.unit || hit.unit
+        changed = true
+      }
+    })
   })
   const light = (state.orders || []).find((row) => row.id === 'bo-light-toll')
   if (light && !['feed', 'output', 'batch'].includes(light.planQtyBasis)) {
@@ -387,9 +448,11 @@ export function getFeedDeductMode(source = FEED_SOURCES.FRESH) {
 }
 
 export function listSelectableBatches(itemId, options = {}) {
-  return listFeedableBatches(ensure().batches, itemId, todayStamp(), {
+  const data = ensure()
+  return listFeedableBatches(data.batches, itemId, todayStamp(), {
     ...options,
     source: normalizeFeedSource(options.source),
+    locations: data.locations || [],
   })
 }
 
@@ -401,8 +464,8 @@ export function resolveFeedSourceForItem(order, itemId, stepNo) {
   const id = String(itemId || '').trim()
   if (!id) return null
   const routeId = String(order?.productionRouteId || '').trim()
-  const fresh = listSelectableBatches(id, { source: FEED_SOURCES.FRESH })
-  const recycle = listSelectableBatches(id, { source: FEED_SOURCES.RECYCLE })
+  const fresh = listSelectableBatches(id, { source: FEED_SOURCES.FRESH, order })
+  const recycle = listSelectableBatches(id, { source: FEED_SOURCES.RECYCLE, order })
   const hold = listSelectableBatches(id, {
     source: FEED_SOURCES.HOLD,
     productionRouteId: routeId,
@@ -435,6 +498,7 @@ export function listUnplannedItems(orderId, stepNo, options = {}) {
   const order = data.orders.find((row) => row.id === orderId) || null
   return listUnplannedItemOptions(order, data.batches, stepNo, todayStamp(), {
     source: normalizeFeedSource(options.source),
+    locations: data.locations || [],
   })
 }
 
@@ -455,16 +519,22 @@ export function listFeedLocations(itemId, options = {}) {
   const data = ensure()
   return listFeedSourceLocations(data.batches, data.locations || [], itemId, todayStamp(), {
     source: normalizeFeedSource(options.source),
+    order: options.order,
   })
 }
 
 export function previewFeedFifo(itemId, qty, locationId, options = {}) {
   const data = ensure()
   const loc = (data.locations || []).find((row) => row.id === locationId)
+  const order = options.orderId
+    ? data.orders.find((row) => row.id === options.orderId) || options.order || null
+    : options.order || null
   return planFeedFifoAllocations(data.batches, itemId, qty, todayStamp(), {
     locationId,
     locationName: loc?.name || '',
     source: normalizeFeedSource(options.source),
+    order,
+    locations: data.locations || [],
   })
 }
 
@@ -484,6 +554,17 @@ export function explainScan(batchNo, itemId, options = {}) {
     stepNo: options.stepNo,
   })
   if (reason) return { ok: false, message: `${batch.batchNo}：${reason}`, batch }
+  if (
+    normalizeFeedSource(options.source) === FEED_SOURCES.FRESH &&
+    options.order &&
+    !isFreshFeedBatchAllowed(batch, ensure().locations || [], options.order)
+  ) {
+    return {
+      ok: false,
+      message: `${batch.batchNo}：未开启仓库直扣时，线边新料只能从本工作中心绑定的线边仓或储罐扣减`,
+      batch,
+    }
+  }
   return { ok: true, batch }
 }
 

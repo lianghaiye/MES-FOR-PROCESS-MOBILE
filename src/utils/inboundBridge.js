@@ -3,12 +3,22 @@ import { upsertInboundTask } from '@/utils/inboundTaskStore'
 import { resolveInboundTypeByProduct } from '@/utils/resolveInboundType'
 import { evaluateQcInboundGate, isProductionDispositionScope, resolveInboundableQty } from '@/utils/qcDisposition'
 import { attachQcTaskInboundOrder } from '@/utils/qcTaskBridge'
+import {
+  assignBatchScanDemoBatchNos,
+  buildBatchScanInboundDemoOrders,
+} from '@/mock/batchScanInboundSeed'
 
 export const INBOUND_STORAGE_KEY = 'i_doms_inbound_orders'
 
-function loadInboundOrders() {
+function readInboundOrders() {
   try {
-    const raw = uni.getStorageSync(INBOUND_STORAGE_KEY)
+    let raw = null
+    try {
+      raw = uni.getStorageSync(INBOUND_STORAGE_KEY)
+    } catch {
+      /* ignore */
+    }
+    if (!raw && typeof localStorage !== 'undefined') raw = localStorage.getItem(INBOUND_STORAGE_KEY)
     if (!raw) return []
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
     return parsed?.orders || []
@@ -17,8 +27,47 @@ function loadInboundOrders() {
   }
 }
 
+function occupiedBatchNos(orders) {
+  const nos = []
+  orders.forEach((order) => {
+    ;(order.lineItems || []).forEach((line) => {
+      if (line?.barcodeBatchNo) nos.push(String(line.barcodeBatchNo))
+      ;(line?.batchNos || []).forEach((no) => {
+        if (no) nos.push(String(no))
+      })
+    })
+  })
+  return nos
+}
+
+/** 扫码演示入库：缺单则补上，批次号与 Web 已打印标签对齐。 */
+function ensureBatchScanInboundDemo(orders) {
+  const demoIds = new Set(buildBatchScanInboundDemoOrders().map((row) => row.id))
+  const kept = orders.filter((row) => !demoIds.has(row.id))
+  const demo = assignBatchScanDemoBatchNos(buildBatchScanInboundDemoOrders(), occupiedBatchNos(kept))
+  const next = [...demo, ...kept]
+  const before = JSON.stringify(orders)
+  const after = JSON.stringify(next)
+  if (before !== after) saveInboundOrders(next)
+  return next
+}
+
+function loadInboundOrders() {
+  return ensureBatchScanInboundDemo(readInboundOrders())
+}
+
 function saveInboundOrders(orders) {
-  uni.setStorageSync(INBOUND_STORAGE_KEY, JSON.stringify({ orders }))
+  const text = JSON.stringify({ orders })
+  try {
+    uni.setStorageSync(INBOUND_STORAGE_KEY, text)
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(INBOUND_STORAGE_KEY, text)
+  } catch {
+    /* ignore */
+  }
 }
 
 export function resetInboundOrderDemoData() {

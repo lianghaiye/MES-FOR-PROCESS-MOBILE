@@ -106,7 +106,7 @@
           <text class="v">{{ line.treatmentPlan || '—' }}</text>
         </view>
     </view>
-    <view v-else-if="line.treatmentPlan" class="card">
+    <view v-else-if="line.treatmentPlan && record.bizScope !== '生产过程检' && record.bizScope !== '成品检'" class="card">
       <text class="field-title">处理方案</text>
       <text class="remark-text">{{ line.treatmentPlan }}</text>
     </view>
@@ -128,7 +128,7 @@ import { ref, computed } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import StatusTag from '@/components/StatusTag.vue'
 import { getQcById, getQcBizScopeMeta } from '@/mock/qcTask'
-import { evaluateQcInboundGate, getDispositionFieldLabels, isMultiBucketDisposition } from '@/utils/qcDisposition'
+import { evaluateQcInboundGate, getDispositionFieldLabels, showsQcQtyDisposition } from '@/utils/qcDisposition'
 import { createInboundFromQcTask } from '@/utils/inboundBridge'
 
 const record = ref(null)
@@ -170,7 +170,7 @@ const headerRows = computed(() => {
 })
 
 const dispositionLabels = computed(() => getDispositionFieldLabels(record.value?.bizScope))
-const showDispositionBlock = computed(() => isMultiBucketDisposition(record.value?.bizScope))
+const showDispositionBlock = computed(() => showsQcQtyDisposition(record.value?.bizScope))
 
 const canGenerateInbound = computed(() => evaluateQcInboundGate(record.value).ok)
 

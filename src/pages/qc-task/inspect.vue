@@ -202,6 +202,7 @@ import {
   dispositionCap,
   getDispositionFieldLabels,
   isMultiBucketDisposition,
+  showsQcQtyDisposition,
   suggestDispositionQty,
 } from '@/utils/qcDisposition'
 import { createInboundFromQcTask } from '@/utils/inboundBridge'
@@ -215,8 +216,8 @@ const fromBatch = ref(false)
 const listBizScope = ref('')
 
 const planOpts = computed(() => getTreatmentPlanOptions(record.value?.bizScope))
-const showDisposition = computed(() => isMultiBucketDisposition(record.value?.bizScope))
-const showAutoInbound = computed(() => showDisposition.value)
+const showDisposition = computed(() => showsQcQtyDisposition(record.value?.bizScope))
+const showAutoInbound = computed(() => isMultiBucketDisposition(record.value?.bizScope))
 const dispositionLabels = computed(() => getDispositionFieldLabels(record.value?.bizScope))
 const autoCreateInbound = ref(true)
 

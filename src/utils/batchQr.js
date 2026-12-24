@@ -1,4 +1,4 @@
-/** 批次二维码：`批次号|库存数量`；兼容只扫批次号 */
+/** 批次二维码：`批次号|批次数量`；兼容只扫批次号 */
 
 export function parseBatchQrPayload(raw) {
   const text = String(raw || '').trim()

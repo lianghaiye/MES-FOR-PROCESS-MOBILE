@@ -12,7 +12,7 @@ export const workbenchModules = [
   {
     key: 'batch-scan',
     title: '扫批次码',
-    desc: '扫码查看批次号、库存数量、含量与批次属性',
+    desc: '扫码查看批次号、剩余数量、含量与批次属性',
     icon: '📷',
     color: '#1677ff',
     path: '/pages/batch-scan/index',

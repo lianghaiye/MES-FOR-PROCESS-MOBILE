@@ -128,7 +128,7 @@
       <text class="hint">产出投入比 = 主产实产 ÷ 同单位实投。得率差 = 主产实产 − 主产目标。没有主产时按本单单位的产出计算。</text>
     </view>
 
-    <view v-if="!order.productionRouteId && (spawnedOrders.length || pendingSpawnRows.length)" class="card">
+    <view v-if="spawnBranchOrderEnabled && !order.productionRouteId && (spawnedOrders.length || pendingSpawnRows.length)" class="card">
       <view class="section-row">
         <text class="section">下游指令</text>
         <text v-if="pendingSpawnRows.length" class="link" @tap="goSpawnPage">去开下游</text>
@@ -162,6 +162,7 @@
       </view>
     </view>
     <SpawnDownstreamSheet
+      v-if="spawnBranchOrderEnabled"
       :open="spawnOpen"
       :order-id="orderId"
       :records="spawnRecords"
@@ -239,10 +240,10 @@
 
 <script setup>
 import { ref, computed } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import StatusTag from '@/components/StatusTag.vue'
 import SpawnDownstreamSheet from '@/components/SpawnDownstreamSheet.vue'
-import { addRouteCharge, completeOrder, completeRouteMain, firstOpenStep, getOrder, getVisibleOrder, lightExecutionChoices, listAllOrders, outputSpawnView, postLightFeed, postLightOutput, postedSpawnState } from '@/store/batchOrderStore'
+import { BATCH_EXECUTION_EVENT, addRouteCharge, completeOrder, completeRouteMain, firstOpenStep, getOrder, getVisibleOrder, lightExecutionChoices, listAllOrders, outputSpawnView, postLightFeed, postLightOutput, postedSpawnState } from '@/store/batchOrderStore'
 import { canMergeSpawnOutputs, intersectDownstreamFormulaIds, outputDownstreamRemainQty } from '@/utils/downstreamSpawn'
 import {
   ORDER_STATUS_LABEL,
@@ -256,6 +257,9 @@ import {
   stepWorkBlockers,
 } from '@/utils/batchExecution'
 import { isBatchStepSequential } from '@/store/batchOrderStore'
+import { isSpawnBranchOrderEnabled } from '@/config/featureFlags'
+
+const spawnBranchOrderEnabled = isSpawnBranchOrderEnabled()
 import { canOperateStep, canSeeAllOrders, orderVisibleToUser, stepPositionNames } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 import {
@@ -583,8 +587,23 @@ const completeHint = computed(() => {
   return errors[0] || '可以完成'
 })
 
+function snapshotOrder(raw) {
+  // 过账是原地改同一份指令。不拷贝时返回详情仍显示投料前的流水。
+  return raw ? JSON.parse(JSON.stringify(raw)) : null
+}
+
+function onStoreChanged() {
+  if (!orderId.value) return
+  reload()
+}
+
 onLoad((query) => {
   orderId.value = query.id || ''
+  uni.$on(BATCH_EXECUTION_EVENT, onStoreChanged)
+})
+
+onUnload(() => {
+  uni.$off(BATCH_EXECUTION_EVENT, onStoreChanged)
 })
 
 onShow(() => {
@@ -597,7 +616,7 @@ onShow(() => {
   if (raw && orderIsRouteMain(raw)) {
     const visible = getVisibleOrder(orderId.value, user.value)
     denied.value = !visible
-    order.value = visible || raw
+    order.value = snapshotOrder(visible || raw)
   } else {
     denied.value = Boolean(
       raw &&
@@ -606,7 +625,7 @@ onShow(() => {
           isStepConfirmed,
         }),
     )
-    order.value = denied.value ? raw : getVisibleOrder(orderId.value, user.value) || raw
+    order.value = snapshotOrder(denied.value ? raw : getVisibleOrder(orderId.value, user.value) || raw)
   }
   syncRouteSelection()
 })
@@ -669,7 +688,7 @@ function goSpawnPage() {
 
 function reload() {
   selectedSpawnIds.value = []
-  order.value = getOrder(orderId.value)
+  order.value = snapshotOrder(getOrder(orderId.value))
   syncRouteSelection()
 }
 
@@ -778,7 +797,7 @@ function finish() {
   try {
     if (!canSeeAllOrders(user.value)) throw new Error('本岗不可完成整张指令')
     completeOrder(orderId.value, getUser()?.displayName || '')
-    order.value = getOrder(orderId.value)
+    order.value = snapshotOrder(getOrder(orderId.value))
     uni.showToast({ title: getOrder(orderId.value)?.routeInstructionId ? '子令已完成' : '指令已完成', icon: 'success' })
   } catch (error) {
     uni.showToast({ title: error.message, icon: 'none' })

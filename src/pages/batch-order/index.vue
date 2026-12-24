@@ -63,7 +63,6 @@
           <text class="title">{{ cardTitle(item) }}</text>
           <StatusTag :text="statusText(item)" />
         </view>
-        <text class="card-batch">{{ cardInstructionNo(item) }}</text>
         <text v-if="productLine(item)" class="sub">{{ productLine(item) }}</text>
         <view v-if="item.status === 'running'" class="facts">
           <text class="fact">{{ placeText(item) }}</text>
@@ -76,25 +75,19 @@
       <view class="divider" />
 
       <view class="card-process">
-        <view class="process-row">
-          <view class="step-badge">
-            <text class="step-no">{{ displayStepNo(item) }}</text>
-          </view>
-          <view class="process-copy">
-            <view class="process-title-row">
-              <text class="process-name">{{ displayStepName(item) }}</text>
-              <text class="step-progress">步骤进度 {{ stepProgressText(item) }}</text>
-            </view>
-            <text v-if="handedOff(item)" class="process-hint wait">{{ handedHint(item) }}</text>
-            <text
-              v-else-if="prevHint(item).text"
-              class="process-hint"
-              :class="prevHint(item).kind"
-            >
-              {{ prevHint(item).text }}
-            </text>
-          </view>
+        <view class="process-title-row">
+          <text class="process-name">{{ displayStepName(item) }}</text>
+          <text class="step-progress">步骤进度 {{ stepProgressText(item) }}</text>
         </view>
+        <text v-if="stepStateText(item)" class="process-state">{{ stepStateText(item) }}</text>
+        <text v-if="handedOff(item)" class="process-hint wait">{{ handedHint(item) }}</text>
+        <text
+          v-else-if="prevHint(item).text"
+          class="process-hint"
+          :class="prevHint(item).kind"
+        >
+          {{ prevHint(item).text }}
+        </text>
         <text class="process-meta">{{ processMeta(item) }}</text>
       </view>
 
@@ -480,10 +473,7 @@ function productLine(item) {
 }
 
 function cardTitle(item) {
-  const step = item.listStep
-  if (step?.name) return `${step.stepNo}. ${step.name}`
-  if (item.instructionMode === 'light') return '投料 / 产出'
-  return productLine(item) || item.batchNo || '—'
+  return cardInstructionNo(item)
 }
 
 function qtyText(item) {
@@ -540,20 +530,24 @@ function resolveStep(item) {
   return currentStep(item)
 }
 
-function displayStepNo(item) {
-  const step = resolveStep(item)
-  return step?.stepNo != null ? String(step.stepNo) : '—'
-}
-
 function displayStepName(item) {
   if (item.instructionMode === 'light') return '投料 / 产出'
   if (item.status === 'pending_release') return '待 Web 下发'
   const step = resolveStep(item)
   if (!step) return item.status === 'done' ? '已完成' : '—'
+  const name = step.name || '—'
+  return step.stepNo != null ? `${step.stepNo}. ${name}` : name
+}
+
+function stepStateText(item) {
+  if (item.instructionMode === 'light') return ''
+  if (item.status === 'pending_release') return '待 Web 下发'
+  const step = resolveStep(item)
+  if (!step) return item.status === 'done' ? '已完成' : ''
   if (item.status === 'done' || (item.listStep && isStepConfirmed(item, item.listStep.stepNo))) {
-    return `${step.name || '—'} · 已确认`
+    return '已确认'
   }
-  return step.name || '—'
+  return ''
 }
 
 function stepProgressText(item) {
@@ -584,14 +578,27 @@ function sortScore(item) {
   return 0
 }
 
+function cardSourceLabel(item) {
+  const source = String(item.sourceLabel || '').trim()
+  if (!source || item.status !== 'done') return source
+  if (/^销售订单(\s|$)/.test(source)) return ''
+  const so = String(item.salesOrderNo || '').trim()
+  if (!so || !source.includes(so)) return source
+  return source
+    .replace(new RegExp(`销售订单\\s*${so.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), '')
+    .replace(/^[·\s]+|[·\s]+$/g, '')
+    .trim()
+}
+
 function processMeta(item) {
   const step = resolveStep(item)
-  if (!step) return item.sourceLabel || '—'
+  const source = cardSourceLabel(item)
+  if (!step) return source || '—'
   const positions = stepPositionNames(step)
   const parts = [
     positions.length ? `岗位: ${positions.join('、')}` : '',
     gateLabel(step.releaseMode),
-    item.sourceLabel || '',
+    source,
   ].filter(Boolean)
   return parts.join(' · ')
 }
@@ -858,16 +865,6 @@ function goExecute(item) {
   padding-bottom: 4rpx;
 }
 
-.card-batch {
-  display: block;
-  margin-top: 8rpx;
-  font-size: 24rpx;
-  font-weight: 600;
-  color: $primary;
-  line-height: 1.4;
-  word-break: break-all;
-}
-
 .title-row {
   display: flex;
   align-items: flex-start;
@@ -921,50 +918,11 @@ function goExecute(item) {
   background: #f0f0f0;
 }
 
-.process-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 14rpx;
-}
-
-.process-copy {
-  flex: 1;
-  min-width: 0;
-}
-
 .process-title-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12rpx;
-}
-
-.step-progress {
-  flex-shrink: 0;
-  margin-top: 4rpx;
-  font-size: 22rpx;
-  line-height: 1.3;
-  color: $primary;
-  font-weight: 600;
-}
-
-.step-badge {
-  width: 40rpx;
-  height: 40rpx;
-  border-radius: 50%;
-  background: #f2f3f5;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  margin-top: 4rpx;
-}
-
-.step-no {
-  font-size: 22rpx;
-  color: $text-secondary;
-  font-weight: 600;
-  line-height: 1;
 }
 
 .process-name {
@@ -974,6 +932,24 @@ function goExecute(item) {
   font-weight: 700;
   color: $text-primary;
   line-height: 1.3;
+}
+
+.process-state {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #389e0d;
+  line-height: 1.3;
+}
+
+.step-progress {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 22rpx;
+  line-height: 1.3;
+  color: $primary;
+  font-weight: 600;
 }
 
 .process-hint {
@@ -994,7 +970,6 @@ function goExecute(item) {
 .process-meta {
   display: block;
   margin-top: 10rpx;
-  margin-left: 54rpx;
   font-size: 24rpx;
   color: #86909c;
   line-height: 1.5;

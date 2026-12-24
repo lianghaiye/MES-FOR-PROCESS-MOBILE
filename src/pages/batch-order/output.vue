@@ -122,7 +122,7 @@
         <view class="check" :class="{ on: draftOf(output).startAssay, locked: output.assayLocked }">{{ draftOf(output).startAssay ? '✓' : '' }}</view>
         <view class="assay-copy">
           <text class="assay-title">{{ output.assayLocked ? '配方必检' : '发起化验' }}</text>
-          <text class="hint">勾选后生成成品检，同物料同阶段默认复用已有检单。硬门禁不挡登记；未合格前不能开下游（废弃本来就不能开）。</text>
+          <text class="hint">勾选后生成成品检，同物料同阶段默认复用已有检单。硬门禁不挡登记。</text>
         </view>
       </view>
       <view
@@ -135,7 +135,7 @@
       </view>
       <text v-if="hasCompletedAssay(output) && !draftOf(output).startAssay" class="hint">已有完成检单，可不发起</text>
 
-      <template v-if="!order.productionRouteId">
+      <template v-if="spawnBranchOrderEnabled && !order.productionRouteId">
         <text class="field-label">可否开下游</text>
         <text class="hint">{{ spawnOf(output).preview }}。登记只过账，开下游在下方已登记明细里做，可多笔合批。</text>
       </template>
@@ -144,28 +144,29 @@
     <view v-if="postedRows.length" class="card">
       <view class="section-row">
         <text class="section">本步已登记</text>
-        <text v-if="!order.productionRouteId && selectedRows.length" class="section-link" @tap="openSpawn(selectedRows)">
+        <text v-if="spawnBranchOrderEnabled && !order.productionRouteId && selectedRows.length" class="section-link" @tap="openSpawn(selectedRows)">
           {{ selectedRows.length > 1 ? `合并开下游 (${selectedRows.length})` : '开下游' }}
         </text>
       </view>
       <view v-for="row in postedRows" :key="row.batchId" class="posted-row">
         <view class="assay-row" @tap="toggleSelect(row)">
-          <view v-if="row.canSpawn" class="check" :class="{ on: selectedIds.includes(row.batchId) }">
+          <view v-if="spawnBranchOrderEnabled && row.canSpawn" class="check" :class="{ on: selectedIds.includes(row.batchId) }">
             {{ selectedIds.includes(row.batchId) ? '✓' : '' }}
           </view>
           <view class="assay-copy">
             <text class="assay-title">{{ row.batchNo }} · {{ row.qty }} {{ row.unit || '' }}</text>
             <text class="hint">{{ wayText(row) }}</text>
-            <text v-if="row.branchBatchNo" class="hint">下游 {{ row.branchBatchNo }}</text>
-            <text v-else-if="row.reason && !order.productionRouteId" class="hint">{{ row.reason }}</text>
+            <text v-if="spawnBranchOrderEnabled && row.branchBatchNo" class="hint">下游 {{ row.branchBatchNo }}</text>
+            <text v-else-if="spawnBranchOrderEnabled && row.reason && !order.productionRouteId" class="hint">{{ row.reason }}</text>
           </view>
         </view>
-        <text v-if="!order.productionRouteId && row.canSpawn" class="section-link" @tap="openSpawn([row])">开下游</text>
+        <text v-if="spawnBranchOrderEnabled && !order.productionRouteId && row.canSpawn" class="section-link" @tap="openSpawn([row])">开下游</text>
       </view>
     </view>
 
     <button v-if="visibleOutputs.length" class="btn" :disabled="saving" @tap="submit">确认登记</button>
     <SpawnDownstreamSheet
+      v-if="spawnBranchOrderEnabled"
       :open="spawnOpen"
       :order-id="orderId"
       :records="spawnRecords"
@@ -241,6 +242,9 @@ import { deviceLabelById } from '@/mock/stepEquipment'
 import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 import { listMainCharges, isRouteMain as isRouteMainOrder } from '@/utils/routeInstruction'
+import { isSpawnBranchOrderEnabled } from '@/config/featureFlags'
+
+const spawnBranchOrderEnabled = isSpawnBranchOrderEnabled()
 
 const DEST = OUTPUT_DESTINATION_KIND
 

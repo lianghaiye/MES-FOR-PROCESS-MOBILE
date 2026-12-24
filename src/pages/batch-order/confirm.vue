@@ -110,6 +110,7 @@ import {
   gateLabel,
   getStepQcRecords,
   isAssayResultPass,
+  feedMatchesLine,
   isStepConfirmed,
   outputExpectedQty,
   round3,
@@ -182,10 +183,10 @@ const equipmentLabel = computed(() => {
   return found ? found.name : '请选择执行设备'
 })
 const feedSummary = computed(() => {
-  const lines = (order.value?.feedLines || []).filter((line) => line.stepNo === Number(stepNo.value))
+  const lines = (order.value?.feedLines || []).filter((line) => Number(line.stepNo) === Number(stepNo.value))
   if (!lines.length) return '本步无计划投料'
   const posted = lines.filter((line) =>
-    (order.value?.feeds || []).some((feed) => feed.lineId === line.id && feed.stepNo === line.stepNo),
+    (order.value?.feeds || []).some((feed) => feedMatchesLine(feed, line)),
   ).length
   const pending = lines.length - posted
   if (!pending) return `${posted}/${lines.length} 行已过账`

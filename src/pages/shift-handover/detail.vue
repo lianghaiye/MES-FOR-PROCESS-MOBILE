@@ -5,6 +5,9 @@
       <text class="hint">{{ statusLabel[doc.status] }} · {{ doc.date }} · {{ shiftLabel[doc.shift] }} · {{ doc.workCenterName }}</text>
       <view class="row"><text class="label">交班人</text><text>{{ doc.outgoingBy || '—' }} {{ doc.outgoingAt || '' }}</text></view>
       <view class="row"><text class="label">接班人</text><text>{{ doc.incomingBy || '—' }} {{ doc.incomingAt || '' }}</text></view>
+      <view class="row"><text class="label">装置工况</text><text>{{ doc.conditionNote || '—' }}</text></view>
+      <view class="row"><text class="label">报警</text><text>{{ doc.alarmNote || '—' }}</text></view>
+      <view class="row"><text class="label">作业许可</text><text>{{ doc.permitNote || '—' }}</text></view>
       <view class="row"><text class="label">备注</text><text>{{ doc.remark || '—' }}</text></view>
       <view v-if="doc.rejectReason" class="row"><text class="label">退回原因</text><text>{{ doc.rejectReason }}</text></view>
     </view>
@@ -17,6 +20,19 @@
         <text>{{ item.currentStep }}</text>
       </view>
       <text class="hint">待质检 {{ (doc.facts?.pendingQc || []).length }}，待处置产出 {{ (doc.facts?.pendingOutputs || []).length }}</text>
+      <text class="hint">过程参数 {{ (doc.facts?.processParams || []).length }}，罐体液位 {{ (doc.facts?.tankLevels || []).length }}，点检巡检异常 {{ (doc.facts?.checkIssues || []).length }}</text>
+      <view v-for="item in doc.facts?.processParams || []" :key="item.key" class="row">
+        <text>{{ item.batchNo }} · {{ item.name }}</text>
+        <text>{{ item.value ?? '—' }} {{ item.unit || '' }}</text>
+      </view>
+      <view v-for="item in doc.facts?.tankLevels || []" :key="item.id" class="row">
+        <text>{{ item.name }}</text>
+        <text>{{ item.level ?? '—' }} / {{ item.capacity ?? '—' }} {{ item.unit || '' }}</text>
+      </view>
+      <view v-for="item in doc.facts?.checkIssues || []" :key="item.id" class="row">
+        <text>{{ item.kind }} {{ item.deviceName }}</text>
+        <text>{{ item.conclusion }}</text>
+      </view>
       <text class="hint">{{ doc.facts?.reportSummary?.filled ? '已带出班报摘要' : '本班尚未填报班报' }}</text>
     </view>
 

@@ -105,9 +105,10 @@
         @tap="selectedId = batch.id"
       >
         <view class="card-head">
-          <text class="no">{{ batch.batchNo }}</text>
+          <text class="no">{{ batch.itemName || '—' }}</text>
         </view>
-        <view class="row"><text class="label">物料</text><text class="val">{{ batch.itemName }}</text></view>
+        <view class="row"><text class="label">编码</text><text class="val">{{ batchItemCode(batch) }}</text></view>
+        <view class="row"><text class="label">批次</text><text class="val">{{ batch.batchNo || '—' }}</text></view>
         <view class="row"><text class="label">库位</text><text class="val">{{ batch.locationName || '—' }}</text></view>
         <view class="row"><text class="label">可用量</text><text class="val">{{ batch.qty }} {{ batch.unit }}</text></view>
         <view class="row">
@@ -115,11 +116,15 @@
           <text class="val">{{ batch.content == null ? '—' : batch.content + '%' }}</text>
         </view>
         <view class="row">
+          <text class="label">批次属性</text>
+          <text class="val">{{ batchAttrText(batch) }}</text>
+        </view>
+        <view class="row">
           <text class="label">失效</text>
           <text class="val">{{ batch.expiryControl ? batch.expiryDate : '未启用效期' }}</text>
         </view>
         <text v-if="index === 0 && batch.expiryControl" class="hint">近效期优先</text>
-        <text v-if="selectedId === batch.id && calcText" class="hint">计算量 {{ calcText }}</text>
+        <text v-if="selectedId === batch.id && calcText" class="hint">指导量 {{ calcText }}</text>
       </view>
     </template>
 
@@ -132,7 +137,7 @@
           v-model="actualQty"
           class="input qty-input"
           type="digit"
-          :placeholder="isFifo ? '系统按近效期自动拆批' : '可以和计算量不同'"
+          :placeholder="isFifo ? '系统按近效期自动拆批' : '可以和指导量不同'"
         />
         <text class="qty-unit">{{ qtyUnit }}</text>
       </view>
@@ -166,6 +171,8 @@ import {
 import { calculatedQty, referenceText } from '@/utils/batchExecution'
 import { canOperateStep, orderVisibleToUser } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
+import { resolveBatchAssayDisplay } from '@/utils/batchAssayDisplay'
+import { findStockBatchByNo } from '@/utils/stocktakeBridge'
 
 const orderId = ref('')
 const stepNo = ref(1)
@@ -240,6 +247,7 @@ const fifoPreview = computed(() => {
   try {
     const rows = previewFeedFifo(line.value.itemId, actualQty.value, selectedLocationId.value, {
       source: feedSource.value,
+      order: order.value,
     })
     return { rows, error: '' }
   } catch (error) {
@@ -251,6 +259,28 @@ const fifoPreviewText = computed(() => {
   return fifoPreview.value.rows.map((row) => `${row.batchNo} ${row.qty}`).join(' + ')
 })
 const fifoPreviewError = computed(() => fifoPreview.value.error)
+
+function batchItemCode(batch) {
+  const stock = batch?.batchNo ? findStockBatchByNo(batch.batchNo) : null
+  const code = String(
+    batch?.itemCode || stock?.itemCode || line.value?.itemCode || batch?.itemId || '',
+  ).trim()
+  return code || '—'
+}
+
+function batchAttrText(batch) {
+  const assay = resolveBatchAssayDisplay(batch?.batchNo)
+  if (assay.qcAttrText) return assay.qcAttrText
+  const attrs = Array.isArray(batch?.qcAttrs) ? batch.qcAttrs : []
+  if (!attrs.length) return '—'
+  return attrs
+    .map((row) => {
+      const name = row.name || row.code
+      const unit = String(row.unit || '').trim()
+      return unit ? `${name} ${row.value} ${unit}` : `${name} ${row.value}`
+    })
+    .join(' · ')
+}
 
 onLoad((query) => {
   orderId.value = query.id || ''
@@ -289,7 +319,7 @@ function reloadCandidates() {
     order: order.value,
     stepNo: stepNo.value,
   })
-  locations.value = listFeedLocations(itemId, { source: feedSource.value })
+  locations.value = listFeedLocations(itemId, { source: feedSource.value, order: order.value })
   const preferred = line.value?.preferredBatchId
   selectedId.value =
     (preferred && batches.value.some((row) => row.id === preferred) && preferred) ||
@@ -505,6 +535,12 @@ function submitFifo() {
 .row {
   margin-top: 10rpx;
   font-size: 26rpx;
+}
+
+.val {
+  color: $text-primary;
+  text-align: right;
+  max-width: 70%;
 }
 
 /* 本页控件统一 32px = 64rpx */

@@ -1,7 +1,7 @@
 <template>
   <view class="page">
     <view class="card">
-      <text class="hint">扫描批次标签，二维码含批次号与库存数量。含量与批次属性取当前已完成的关联化验；没有化验或尚未完成时为空。</text>
+      <text class="hint">扫描批次标签，二维码含批次号与批次数量。剩余数量是该批次现在还剩的数量，不是这个物料的库存合计。含量与批次属性取当前已完成的关联化验；没有化验或尚未完成时为空。</text>
       <view class="scan-row">
         <input v-model="scanText" class="input" placeholder="输入或扫描批次号" />
         <button class="btn-sm" @tap="scan">扫码</button>
@@ -11,8 +11,8 @@
 
     <view v-if="result" class="card">
       <view class="row"><text class="l">批次号</text><text class="v">{{ result.batchNo || '—' }}</text></view>
-      <view class="row"><text class="l">码内数量</text><text class="v">{{ qtyText(result.qrQty, result.unit) }}</text></view>
-      <view class="row"><text class="l">当前库存</text><text class="v">{{ qtyText(result.stockQty, result.unit) }}</text></view>
+      <view class="row"><text class="l">批次数量</text><text class="v">{{ qtyText(result.qrQty, result.unit) }}</text></view>
+      <view class="row"><text class="l">剩余数量</text><text class="v">{{ qtyText(result.stockQty, result.unit) }}</text></view>
       <view class="row"><text class="l">物料</text><text class="v">{{ result.itemName || '—' }}</text></view>
       <view class="row"><text class="l">编码</text><text class="v">{{ result.itemCode || '—' }}</text></view>
       <view class="row"><text class="l">规格</text><text class="v">{{ result.specModel || '—' }}</text></view>
@@ -23,7 +23,8 @@
       <view class="row"><text class="l">入库时间</text><text class="v">{{ result.inboundTime || '—' }}</text></view>
       <view class="row"><text class="l">效期</text><text class="v">{{ result.expiryDate || '—' }}</text></view>
       <view class="row"><text class="l">入库单</text><text class="v">{{ result.inboundDocNo || '—' }}</text></view>
-      <text v-if="result.qtyMismatch" class="warn">码内数量与当前库存不一致，可能已投料或出库，请以当前库存为准并补打标签。</text>
+      <view class="row"><text class="l">来源</text><text class="v">{{ result.sourceName || '—' }}</text></view>
+      <text v-if="result.qtyMismatch" class="warn">批次数量与剩余数量不一致，可能已投料或出库，请以剩余数量为准并补打标签。</text>
     </view>
   </view>
 </template>
@@ -35,6 +36,7 @@ import { getBatchByNo } from '@/store/batchOrderStore'
 import { findInboundLineByBatchNo } from '@/utils/inboundBridge'
 import { findStockBatchByNo } from '@/utils/stocktakeBridge'
 import { resolveBatchAssayDisplay } from '@/utils/batchAssayDisplay'
+import { resolveBatchScanSource } from '@/utils/batchScanSource'
 
 const scanText = ref('')
 const result = ref(null)
@@ -99,6 +101,7 @@ function resolve() {
       stockBatch?.attrs?.expiryDate || processBatch?.expiryDate || inbound?.line?.expiryDate || '',
     inboundTime: inbound?.order?.confirmedAt || inbound?.order?.inboundDate || '',
     inboundDocNo: inbound?.order?.docNo || stockBatch?.sourceDocNo || '',
+    sourceName: resolveBatchScanSource({ inbound, processBatch, stockBatch }),
     contentText: assay.contentText,
     qcAttrText: assay.qcAttrText,
     qtyMismatch:

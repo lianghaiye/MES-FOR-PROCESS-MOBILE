@@ -16,7 +16,7 @@ import {
   buildTreatmentPlanSummary,
   ensurePassDispositionDefault,
   getDispositionFieldLabels,
-  isMultiBucketDisposition,
+  showsQcQtyDisposition,
   validateDispositionQty,
 } from '@/utils/qcDisposition'
 
@@ -587,7 +587,7 @@ function findConclusionValue(line) {
 }
 
 function prepareDisposition(line, task) {
-  if (!isMultiBucketDisposition(task?.bizScope)) return { ok: true }
+  if (!showsQcQtyDisposition(task?.bizScope)) return { ok: true }
   const mapped = resolveLineResult(line)
   const raw = findConclusionValue(line)
   ensurePassDispositionDefault(line, task, { mapped, raw })
@@ -693,7 +693,7 @@ export function submitQcInspection(id, payload = {}) {
       return { ok: false, message: `请为「${lineItem.itemName || lineItem.itemCode}」选择质检结果` }
     }
     const raw = findConclusionValue(lineItem)
-    if (isMultiBucketDisposition(current.bizScope)) {
+    if (showsQcQtyDisposition(current.bizScope)) {
       const qtyCheck = prepareDisposition(lineItem, current)
       if (!qtyCheck.ok) {
         return {

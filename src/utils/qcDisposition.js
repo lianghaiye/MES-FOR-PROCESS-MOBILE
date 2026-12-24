@@ -1,6 +1,6 @@
 /**
- * 化验数量处置，对齐 Web：来料 / 外协 / 过程 / 成品按数量桶拆分。
- * 处理方案由数量汇总，不再单选。可入库数量 = 合格 + 让步。
+ * 化验数量处置，对齐 Web：来料 / 外协按数量桶拆分。
+ * 过程 / 产出化验不展示数量处置。处理方案由数量汇总，不再单选。
  */
 
 export const QC_BIZ_INCOMING = '来料质检'
@@ -18,6 +18,11 @@ export function isMultiBucketDisposition(bizScope) {
     bizScope === QC_BIZ_OUTSOURCING ||
     isProductionDispositionScope(bizScope)
   )
+}
+
+/** 录入/详情展示数量处置。过程/产出化验只看整单结论，数量去向在批令办理。 */
+export function showsQcQtyDisposition(bizScope) {
+  return bizScope === QC_BIZ_INCOMING || bizScope === QC_BIZ_OUTSOURCING
 }
 
 export function getDispositionFieldLabels(bizScope) {
@@ -134,7 +139,7 @@ export function hasAnyDispositionQty(line = {}) {
 
 /** 合格且未填：提交前默认整批合格入库。不合格 / 部分 / 让步不自动填。 */
 export function ensurePassDispositionDefault(line, task, { mapped, raw } = {}) {
-  if (!line || !isMultiBucketDisposition(task?.bizScope)) return
+  if (!line || !showsQcQtyDisposition(task?.bizScope)) return
   const require = needDispositionRequired(raw, mapped)
   if (require) {
     line.treatmentPlan = buildTreatmentPlanSummary(task.bizScope, line)
@@ -163,7 +168,7 @@ export function needDispositionRequired(raw, mapped) {
  * mapped：质检通过 / 质检不通过 / 部分通过
  */
 export function suggestDispositionQty(line, task, { mapped, raw } = {}) {
-  if (!line || !isMultiBucketDisposition(task?.bizScope)) return
+  if (!line || !showsQcQtyDisposition(task?.bizScope)) return
   const base = dispositionCap(line, task)
   const text = String(raw || '').trim()
   line.acceptInboundQty = 0
@@ -210,7 +215,7 @@ export function clampDisposition(line, task, which) {
 }
 
 export function validateDispositionQty(line, task, { mapped, raw } = {}) {
-  if (!isMultiBucketDisposition(task?.bizScope)) return { ok: true }
+  if (!showsQcQtyDisposition(task?.bizScope)) return { ok: true }
   const labels = getDispositionFieldLabels(task.bizScope)
   const base = dispositionCap(line, task)
   const parseOne = (value, label) => {
