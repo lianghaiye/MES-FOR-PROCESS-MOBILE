@@ -1,4 +1,6 @@
 import { resolveProcessForStep } from '@/mock/processConfig'
+import { PROCESS_ASSAY_ITEMS, PROCESS_MATERIALS } from '@/mock/processMaterialCatalog'
+import { getProductMaterialById, loadProductMaterialItems } from '@/mock/productMaterialInfo'
 
 function normalizeIds(list) {
   if (!Array.isArray(list)) return []
@@ -105,4 +107,55 @@ export function assayItemLabel(candidate) {
   if (!candidate) return '—'
   const text = `${candidate.itemCode || ''} ${candidate.itemName || ''}`.trim()
   return text || candidate.itemId || '—'
+}
+
+function catalogHit(row) {
+  if (!row) return null
+  return {
+    itemId: row.id || row.itemId,
+    itemCode: row.code || row.id || row.itemId,
+    itemName: row.name || '',
+    unit: row.unit || '',
+  }
+}
+
+function findCatalogRow(itemId) {
+  const id = String(itemId || '').trim()
+  if (!id) return null
+  const master = getProductMaterialById(id) || loadProductMaterialItems().find((row) => row.code === id)
+  if (master) return master
+  return (
+    PROCESS_ASSAY_ITEMS.find((row) => row.id === id || row.code === id) ||
+    PROCESS_MATERIALS.find((row) => row.id === id || row.code === id) ||
+    null
+  )
+}
+
+export function resolveAssayCatalogItem(itemId) {
+  return catalogHit(findCatalogRow(itemId))
+}
+
+export function searchAssayCatalogItems(keyword = '') {
+  const seen = new Set()
+  const rows = []
+  const push = (row) => {
+    const id = String(row?.id || row?.itemId || '').trim()
+    if (!id || seen.has(id)) return
+    seen.add(id)
+    rows.push({
+      id,
+      code: row.code || id,
+      name: row.name || '',
+      spec: row.spec || '',
+      itemType: row.itemType || '',
+    })
+  }
+  loadProductMaterialItems().forEach(push)
+  PROCESS_ASSAY_ITEMS.forEach(push)
+  PROCESS_MATERIALS.forEach(push)
+  const kw = String(keyword || '').trim().toLowerCase()
+  if (!kw) return rows
+  return rows.filter((item) =>
+    [item.name, item.code, item.spec].join(' ').toLowerCase().includes(kw),
+  )
 }

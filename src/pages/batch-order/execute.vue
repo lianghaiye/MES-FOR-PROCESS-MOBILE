@@ -306,11 +306,8 @@ import {
   isStepConfirmed,
   OUTPUT_DISPOSITION_LABEL,
   latestRecordForScheme,
-  latestRecordForSchemeItem,
   listFeedPostings,
   outputExpectedQty,
-  pendingRecordForScheme,
-  isAssayResultPass,
   referenceText,
   round3,
   stepConfirmErrors,
@@ -318,7 +315,7 @@ import {
 import { canOperateStep, orderVisibleToUser, stepPositionNames } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 import { stepAssaySchemes } from '@/utils/qcProcessConfig'
-import { assayItemCandidatesForStep, assayItemLabel } from '@/utils/processDefaultOutputs'
+import { assayItemLabel } from '@/utils/processDefaultOutputs'
 
 const orderId = ref('')
 const stepNo = ref(1)
@@ -433,28 +430,10 @@ function schemeHasLaunch(scheme) {
   return Boolean(schemeLatest(scheme)?.taskId)
 }
 
-function assayRecordPassed(record) {
-  return isAssayResultPass(record?.qcResult)
-}
-
-function canFollowUpAssayItem(scheme, itemId) {
-  if (!itemId) return false
-  if (scheme.hardGate && schemeHasLaunch(scheme)) return false
-  if (pendingRecordForScheme(order.value, stepNo.value, scheme.id, itemId)) return false
-  const last = latestRecordForSchemeItem(order.value, stepNo.value, scheme.id, itemId)
-  if (!last) return true
-  if (last.qcStatus === '已终止') return true
-  if (last.qcStatus !== '已完成') return false
-  return !assayRecordPassed(last)
-}
-
 function schemeLaunchAction(scheme) {
-  const candidates = assayItemCandidatesForStep(step.value, order.value, scheme)
-  if (!candidates.length) return ''
   if (!schemeHasLaunch(scheme)) return '发起'
   if (scheme.hardGate) return ''
-  const canAdd = candidates.some((cand) => canFollowUpAssayItem(scheme, cand.itemId))
-  return canAdd ? '添加化验' : ''
+  return '添加化验'
 }
 
 function schemeLaunchedSheets(scheme) {

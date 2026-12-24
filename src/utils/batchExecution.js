@@ -12,8 +12,8 @@ import { ensureStepAssaySchemes, stepAssaySchemes } from './qcProcessConfig.js'
 import { createProcessAssayTask, getQcById } from './qcTaskBridge.js'
 import {
   assayItemCandidatesForStep,
-  isFeedCheckAssay,
   recordAssayItemKey,
+  resolveAssayCatalogItem,
 } from './processDefaultOutputs.js'
 
 export const ORDER_STATUS_LABEL = {
@@ -547,22 +547,12 @@ export function applyInitiateAssay(state, { orderId, stepNo, schemeId, sampleLoc
   let selectedItemId = String(itemId || '').trim()
   if (!selectedItemId && candidates.length === 1) selectedItemId = candidates[0].itemId
   if (!selectedItemId) {
-    const feedCheck = isFeedCheckAssay(scheme)
-    throw new Error(
-      candidates.length > 1
-        ? '请选择化验物料'
-        : feedCheck
-          ? '本步没有投料物料，不能发起投料前核对'
-          : '缺少化验物料',
-    )
+    throw new Error('请选择化验物料')
   }
-  const selected = candidates.find((row) => row.itemId === selectedItemId)
-  if (candidates.length && !selected) {
-    throw new Error(
-      isFeedCheckAssay(scheme)
-        ? '所选物料不在本步投料物料里'
-        : '所选物料不在本步默认可选产出里',
-    )
+  const selected =
+    candidates.find((row) => row.itemId === selectedItemId) || resolveAssayCatalogItem(selectedItemId)
+  if (!selected) {
+    throw new Error('化验物料不存在')
   }
 
   const pending = pendingRecordForScheme(order, step.stepNo, scheme.id, selectedItemId)

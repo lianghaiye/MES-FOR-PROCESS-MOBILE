@@ -8,15 +8,11 @@
       <text class="hint">{{ order.batchNo }} · {{ step.name }} · {{ scheme.assayType }}</text>
     </view>
 
-    <view v-if="!itemCandidates.length" class="card">
+    <view class="card">
       <text class="section">化验物料</text>
-      <text class="hint">{{ emptyHint }}</text>
-    </view>
-    <view v-if="itemCandidates.length" class="card">
-      <text class="section">化验物料</text>
-      <view v-if="itemCandidates.length > 1" class="item-list">
+      <view v-if="displayRows.length" class="item-list">
         <view
-          v-for="row in itemCandidates"
+          v-for="row in displayRows"
           :key="row.itemId"
           class="item-row"
           @tap="toggleItem(row.itemId)"
@@ -27,7 +23,8 @@
           <text>{{ assayItemLabel(row) }}</text>
         </view>
       </view>
-      <text v-else class="hint">{{ selectedItemLabel }}</text>
+      <text v-else class="hint">请选择化验物料，或点选择更多</text>
+      <text class="more-link" @tap="openPicker">选择更多</text>
     </view>
 
     <view class="card">
@@ -42,6 +39,43 @@
     <button class="btn primary" :loading="submitting" @tap="startAssay">
       {{ submitting ? '发起中…' : '发起' }}
     </button>
+
+    <view v-if="pickerOpen" class="picker-mask" @tap="pickerOpen = false">
+      <view class="picker-panel" @tap.stop>
+        <view class="picker-head">
+          <text class="picker-title">选择化验物料</text>
+          <text class="picker-close" @tap="pickerOpen = false">×</text>
+        </view>
+        <input
+          v-model="pickerKeyword"
+          class="search-input"
+          placeholder="搜索编码 / 名称"
+          confirm-type="search"
+        />
+        <scroll-view scroll-y class="picker-list">
+          <view
+            v-for="item in pickerRows"
+            :key="item.id"
+            class="picker-row"
+            :class="{ active: pickerSelectedIds.includes(item.id) }"
+            @tap="togglePickerItem(item.id)"
+          >
+            <view class="check" :class="{ on: pickerSelectedIds.includes(item.id) }">
+              <text v-if="pickerSelectedIds.includes(item.id)">✓</text>
+            </view>
+            <view class="picker-info">
+              <text class="picker-name">{{ item.name }}</text>
+              <text class="picker-meta">{{ item.code }} · {{ item.spec || '—' }}</text>
+            </view>
+          </view>
+          <view v-if="!pickerRows.length" class="empty">暂无匹配物料</view>
+        </scroll-view>
+        <view class="picker-foot">
+          <text class="picked">已选 {{ pickerSelectedIds.length }} 项</text>
+          <button class="confirm" @tap="confirmPicker">确定</button>
+        </view>
+      </view>
+    </view>
   </view>
   <view v-else class="page"><view class="empty">未找到化验方案</view></view>
 </template>
@@ -60,7 +94,12 @@ import {
   latestRecordForSchemeItem,
   isAssayResultPass,
 } from '@/utils/batchExecution'
-import { assayItemCandidatesForStep, assayItemLabel, isFeedCheckAssay } from '@/utils/processDefaultOutputs'
+import {
+  assayItemCandidatesForStep,
+  assayItemLabel,
+  resolveAssayCatalogItem,
+  searchAssayCatalogItems,
+} from '@/utils/processDefaultOutputs'
 
 const orderId = ref('')
 const stepNo = ref(1)
@@ -71,20 +110,23 @@ const sampleLocation = ref('')
 const submitting = ref(false)
 const followUp = ref(false)
 const selectedItemIds = ref([])
+const pickerOpen = ref(false)
+const pickerKeyword = ref('')
+const pickerSelectedIds = ref([])
 
 const itemCandidates = computed(() => {
   const rows = assayItemCandidatesForStep(step.value, order.value, scheme.value)
   if (!followUp.value) return rows
   return rows.filter((row) => canFollowUpAssayItem(row.itemId))
 })
-const selectedItemLabel = computed(() => {
-  const hit = itemCandidates.value[0]
-  return assayItemLabel(hit)
+const extraSelectedRows = computed(() => {
+  const known = new Set(itemCandidates.value.map((row) => row.itemId))
+  return selectedItemIds.value
+    .filter((id) => id && !known.has(id))
+    .map((id) => resolveAssayCatalogItem(id) || { itemId: id, itemCode: id, itemName: '' })
 })
-const emptyHint = computed(() => {
-  if (followUp.value) return '没有尚未开启或上次未通过的化验物料'
-  return isFeedCheckAssay(scheme.value) ? '本步没有投料物料，不能发起投料前核对' : '缺少化验物料'
-})
+const displayRows = computed(() => [...itemCandidates.value, ...extraSelectedRows.value])
+const pickerRows = computed(() => searchAssayCatalogItems(pickerKeyword.value))
 
 function itemPending(id) {
   return Boolean(pendingRecordForScheme(order.value, stepNo.value, schemeId.value, id)?.taskId)
@@ -110,6 +152,32 @@ function toggleItem(id) {
     ? selectedItemIds.value.filter((row) => row !== id)
     : [...selectedItemIds.value, id]
   selectedItemIds.value = next
+}
+
+function openPicker() {
+  pickerKeyword.value = ''
+  pickerSelectedIds.value = [...selectedItemIds.value]
+  pickerOpen.value = true
+}
+
+function togglePickerItem(id) {
+  const selected = pickerSelectedIds.value.includes(id)
+  if (!selected && followUp.value && !canFollowUpAssayItem(id)) {
+    uni.showToast({ title: '已通过或待检中的物料不可再选', icon: 'none' })
+    return
+  }
+  if (!selected && !followUp.value && itemPending(id)) {
+    uni.showToast({ title: '该物料已有待检单', icon: 'none' })
+    return
+  }
+  pickerSelectedIds.value = selected
+    ? pickerSelectedIds.value.filter((row) => row !== id)
+    : [...pickerSelectedIds.value, id]
+}
+
+function confirmPicker() {
+  selectedItemIds.value = [...pickerSelectedIds.value]
+  pickerOpen.value = false
 }
 
 const step = computed(
@@ -155,11 +223,13 @@ function reload() {
   }
 
   const allowed = itemCandidates.value.map((row) => row.itemId)
-  selectedItemIds.value = selectedItemIds.value.filter((id) => allowed.includes(id))
-  if (allowed.length === 1) selectedItemIds.value = [allowed[0]]
-  if (!allowed.length) {
-    uni.showToast({ title: emptyHint.value, icon: 'none' })
-    setTimeout(() => uni.navigateBack(), 400)
+  selectedItemIds.value = selectedItemIds.value.filter((id) => {
+    if (allowed.includes(id)) return true
+    if (!resolveAssayCatalogItem(id)) return false
+    return followUp.value ? canFollowUpAssayItem(id) : !itemPending(id)
+  })
+  if (!selectedItemIds.value.length && allowed.length === 1) {
+    selectedItemIds.value = [allowed[0]]
   }
 }
 
@@ -173,16 +243,17 @@ function startAssay() {
     uni.showToast({ title: '硬门禁仅可发起一次', icon: 'none' })
     return
   }
-  const targets =
-    itemCandidates.value.length > 1
-      ? selectedItemIds.value
-      : [itemCandidates.value[0]?.itemId].filter(Boolean)
-  if (!itemCandidates.value.length) {
-    uni.showToast({ title: emptyHint.value, icon: 'none' })
-    return
-  }
+  const targets = selectedItemIds.value.filter(Boolean)
   if (!targets.length) {
     uni.showToast({ title: '请选择化验物料', icon: 'none' })
+    return
+  }
+  if (followUp.value && targets.some((id) => !canFollowUpAssayItem(id))) {
+    uni.showToast({ title: '已通过或待检中的物料不可再选', icon: 'none' })
+    return
+  }
+  if (!followUp.value && targets.some((id) => itemPending(id))) {
+    uni.showToast({ title: '该物料已有待检单', icon: 'none' })
     return
   }
   submitting.value = true
@@ -294,6 +365,93 @@ function startAssay() {
   color: $text-secondary;
   font-size: 24rpx;
   line-height: 1.5;
+}
+
+.more-link {
+  display: block;
+  margin-top: 16rpx;
+  color: $primary;
+  font-size: 26rpx;
+}
+
+.picker-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 1000;
+  display: flex;
+  align-items: flex-end;
+}
+
+.picker-panel {
+  width: 100%;
+  max-height: 80vh;
+  background: #fff;
+  border-radius: 24rpx 24rpx 0 0;
+  padding: 24rpx;
+  box-sizing: border-box;
+}
+
+.picker-head,
+.picker-foot,
+.picker-row {
+  display: flex;
+  align-items: center;
+}
+
+.picker-head,
+.picker-foot {
+  justify-content: space-between;
+}
+
+.picker-title {
+  font-size: 32rpx;
+  font-weight: 600;
+}
+
+.picker-close {
+  font-size: 40rpx;
+  color: $text-secondary;
+}
+
+.search-input {
+  margin-top: 16rpx;
+  height: 64rpx;
+  padding: 0 20rpx;
+  background: $bg-page;
+  border-radius: 12rpx;
+}
+
+.picker-list {
+  margin-top: 16rpx;
+  max-height: 52vh;
+}
+
+.picker-row {
+  gap: 12rpx;
+  min-height: 88rpx;
+}
+
+.picker-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.picker-name {
+  font-size: 28rpx;
+}
+
+.picker-meta,
+.picked {
+  color: $text-secondary;
+  font-size: 24rpx;
+}
+
+.confirm {
+  margin: 0;
+  background: $primary;
+  color: #fff;
+  font-size: 26rpx;
 }
 
 .input {
