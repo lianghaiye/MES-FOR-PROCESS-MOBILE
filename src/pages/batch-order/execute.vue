@@ -8,6 +8,12 @@
           <StatusTag :text="gateText" />
         </view>
       </view>
+      <view v-if="order.routeInstructionId" class="main-bar" @tap="openMain">
+        <text class="main-bar-label">主令</text>
+        <text class="main-bar-no">{{ order.routeBatchNo || '查看主令' }}</text>
+        <text v-if="order.formulaName" class="main-bar-meta">{{ order.formulaName }} · 第 {{ order.campaignSeq || 1 }} 槽</text>
+        <text class="main-bar-go">查看</text>
+      </view>
       <text class="hint">{{ order.batchNo }} · {{ order.productName }}<text v-if="order.formulaName"> · {{ order.formulaName }} · 第 {{ order.campaignSeq || 1 }} 槽</text> · {{ order.workCenter || '—' }}</text>
       <text class="hint">执行岗位：{{ positionText }}</text>
       <text v-if="!operable && !confirmed" class="warn">非本岗阶段，仅可查看</text>
@@ -548,6 +554,10 @@ function openDownstream(id) {
   uni.navigateTo({ url: `/pages/batch-order/detail?id=${id}` })
 }
 
+function openMain() {
+  openDownstream(order.value?.routeInstructionId)
+}
+
 function downstreamHint(output) {
   if (order.value?.productionRouteId) return ''
   const ids = output?.downstreamFormulaIds || []
@@ -838,6 +848,46 @@ function goConfirmPage() {
   align-items: center;
   gap: 8rpx;
   flex-shrink: 0;
+}
+
+.main-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8rpx 12rpx;
+  margin-top: 12rpx;
+  padding: 12rpx 16rpx;
+  background: $primary-light;
+  border-radius: 12rpx;
+}
+
+.main-bar-label {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: $primary;
+}
+
+.main-bar-no {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: $primary;
+}
+
+.main-bar-meta {
+  flex: 1;
+  min-width: 0;
+  font-size: 22rpx;
+  color: $primary;
+  opacity: 0.85;
+}
+
+.main-bar-go {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: $primary;
 }
 
 .confirmed-banner {

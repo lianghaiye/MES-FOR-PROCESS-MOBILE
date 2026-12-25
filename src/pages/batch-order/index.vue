@@ -61,10 +61,15 @@
     <view v-if="!list.length" class="empty">暂无本岗可见的批次指令</view>
 
     <template v-for="(item, index) in list" :key="item.cardKey || item.id">
-      <view v-if="mainGroupHead(item, index)" class="group-head">
+      <view
+        v-if="mainGroupHead(item, index)"
+        class="group-head"
+        @tap.stop="goMainDetail(item)"
+      >
         <text class="group-head-label">主令</text>
         <text class="group-head-text">{{ mainGroupHead(item, index) }}</text>
         <text v-if="mainReleaseTime(item)" class="group-head-time">{{ mainReleaseTime(item) }}</text>
+        <text class="group-head-go">查看</text>
       </view>
       <view v-if="orderGroupHead(item, index)" class="group-sub">
         <text class="group-sub-label">{{ orderGroupLabel(item) }}</text>
@@ -122,7 +127,7 @@
 
       <view class="card-foot">
         <button
-          v-if="inExecutionQueue(item)"
+          v-if="canGoExecute(item)"
           class="btn-action"
           size="mini"
           @tap.stop="goExecute(item)"
@@ -265,17 +270,23 @@ function inExecutionQueue(row) {
   if (row.instructionMode === 'light') return row.cardMode !== 'order'
   const step = row.listStep
   if (!step) return false
-  // 确认本步后指令仍执行中：投料、产出、化验还能做，卡片继续留在执行队列。
+  if (isStepConfirmed(row, step.stepNo)) return false
   if (!canOperateStep(step, user.value) && !canSeeAllOrders(user.value)) return false
   return isStepSequenceOpen(row, step, isBatchStepSequential())
 }
 
 function handedOff(row) {
   if (row.status !== 'running') return false
+  if (routeMainLocked(listAllOrders(), row)) return false
   const step = row.listStep
   if (!step) return false
   if (!isStepConfirmed(row, step.stepNo)) return false
   return canOperateStep(step, user.value) || canSeeAllOrders(user.value)
+}
+
+/** 未确认的执行卡，以及已确认但仍可继续投料、产出、化验的卡。 */
+function canGoExecute(row) {
+  return inExecutionQueue(row) || handedOff(row)
 }
 
 /** 前序阶段已确认，料已到这张卡对应的工序。时序关闭时未到达的卡仍会出，只是排在后面。 */
@@ -740,7 +751,7 @@ function onCardTap(item) {
     goDetail(item)
     return
   }
-  if (inExecutionQueue(item)) {
+  if (canGoExecute(item)) {
     goExecute(item)
     return
   }
@@ -749,6 +760,12 @@ function onCardTap(item) {
 
 function goDetail(item) {
   uni.navigateTo({ url: `/pages/batch-order/detail?id=${item.id}` })
+}
+
+function goMainDetail(item) {
+  const id = item?.routeInstructionId
+  if (!id) return
+  uni.navigateTo({ url: `/pages/batch-order/detail?id=${id}` })
 }
 
 /** 直接进这张卡对应的工序 */
@@ -986,6 +1003,15 @@ function goExecute(item) {
   padding: 12rpx 16rpx;
   background: $primary-light;
   border-radius: 12rpx;
+}
+
+.group-head-go {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: $primary;
+  line-height: 1.4;
 }
 
 .group-head-label {

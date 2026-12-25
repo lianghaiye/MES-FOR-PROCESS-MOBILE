@@ -58,6 +58,16 @@
         <text class="no">{{ order.batchNo }}</text>
         <StatusTag :text="statusText" />
       </view>
+      <view
+        v-if="order.routeInstructionId"
+        class="main-bar"
+        @tap="openDownstream(order.routeInstructionId)"
+      >
+        <text class="main-bar-label">主令</text>
+        <text class="main-bar-no">{{ order.routeBatchNo || '查看主令' }}</text>
+        <text v-if="order.formulaName" class="main-bar-meta">{{ order.formulaName }} · 第 {{ order.campaignSeq || 1 }} 槽</text>
+        <text class="main-bar-go">查看</text>
+      </view>
       <view class="row"><text class="label">产品</text><text class="val">{{ order.productName }}</text></view>
       <view class="row"><text class="label">产品编码</text><text class="val">{{ order.productCode || '—' }}</text></view>
       <view class="row"><text class="label">工作中心</text><text class="val">{{ order.workCenter || '—' }}</text></view>
@@ -79,37 +89,56 @@
       </view>
     </view>
 
-    <view v-if="isRouteMain" class="card">
+    <view v-if="isRouteMain" class="card route-card">
       <text class="section">配方</text>
-      <view class="section-row">
-        <text
+      <scroll-view scroll-x class="formula-tabs" :show-scrollbar="false">
+        <view
           v-for="item in routeFormulas"
           :key="item.stageId"
-          class="link"
+          class="formula-tab"
+          :class="{ active: selectedStageId === item.stageId }"
           @tap="pickStage(item.stageId)"
         >
-          {{ item.formulaName }}{{ selectedStageId === item.stageId ? ' · 当前' : '' }}
-        </text>
+          {{ item.formulaName }}
+        </view>
+      </scroll-view>
+
+      <view class="section-row charge-head">
+        <text class="section">槽次</text>
+        <text v-if="canAddCharge" class="section-link" @tap="addCharge">再开一槽</text>
       </view>
-      <text class="section">槽次</text>
       <view
         v-for="item in routeCharges"
         :key="item.id"
-        class="step"
-        :class="{ 'step-cancelled': item.status === 'cancelled' }"
+        class="charge-card"
+        :class="{
+          current: selectedChargeId === item.id,
+          cancelled: item.status === 'cancelled',
+        }"
         @tap="selectedChargeId = item.id"
       >
-        <view class="step-head">
-          <text class="step-name">{{ item.batchNo }}{{ selectedChargeId === item.id ? ' · 当前' : '' }}</text>
-          <text class="step-state">{{ chargeState(item) }}</text>
+        <view class="charge-top">
+          <text class="charge-no">{{ item.batchNo }}</text>
+          <StatusTag :text="chargeState(item)" />
         </view>
-        <text class="step-meta">第 {{ item.campaignSeq || 1 }} 槽</text>
+        <text class="charge-meta">
+          第 {{ item.campaignSeq || 1 }} 槽{{ selectedChargeId === item.id ? ' · 当前' : '' }}
+        </text>
       </view>
+      <text v-if="!routeCharges.length" class="hint">这一段还没有槽次。</text>
+      <text v-if="canAddCharge" class="hint">再开一槽后到 Web 下发。待下发槽次删除后不再显示。</text>
+
       <button class="btn" @tap="goCharge">去执行</button>
-      <button v-if="canAddCharge" class="btn" @tap="addCharge">再开一槽</button>
-      <text class="hint">再开一槽后请到 Web 下发或删除；待下发子令删除后不再展示。</text>
-      <button class="btn" @tap="goOverview">全路线总览</button>
-      <button v-if="canFinishMain && order.status === 'running'" class="btn" @tap="finishMain">完成主令</button>
+      <view class="btn-row">
+        <button class="btn ghost" @tap="goOverview">全路线总览</button>
+        <button
+          v-if="canFinishMain && order.status === 'running'"
+          class="btn ghost"
+          @tap="finishMain"
+        >
+          完成主令
+        </button>
+      </view>
       <text v-if="order.status === 'done'" class="hint">主令已完成，各槽不能再投料、产出或确认。</text>
       <text v-else-if="!canFinishMain" class="hint">完成主令请由该工作中心负责人或管理员操作。</text>
     </view>
@@ -875,6 +904,133 @@ function finish() {
   margin-bottom: 8rpx;
 }
 
+.main-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8rpx 12rpx;
+  margin: 8rpx 0 4rpx;
+  padding: 12rpx 16rpx;
+  background: $primary-light;
+  border-radius: 12rpx;
+}
+
+.main-bar-label {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: $primary;
+}
+
+.main-bar-no {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: $primary;
+}
+
+.main-bar-meta {
+  flex: 1;
+  min-width: 0;
+  font-size: 22rpx;
+  color: $primary;
+  opacity: 0.85;
+}
+
+.main-bar-go {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: $primary;
+}
+
+.route-card .section {
+  margin-bottom: 16rpx;
+}
+
+.formula-tabs {
+  white-space: nowrap;
+  margin: 0 -8rpx 8rpx;
+  padding: 0 8rpx 8rpx;
+}
+
+.formula-tab {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  margin-right: 12rpx;
+  height: 60rpx;
+  padding: 0 22rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid #e5e6eb;
+  background: #fff;
+  color: $text-secondary;
+  font-size: 24rpx;
+  line-height: 58rpx;
+}
+
+.formula-tab.active {
+  color: $primary;
+  background: $primary-light;
+  border-color: #b7d4cf;
+  font-weight: 600;
+}
+
+.charge-head {
+  margin-top: 20rpx;
+  margin-bottom: 12rpx;
+}
+
+.charge-card {
+  margin-bottom: 12rpx;
+  padding: 20rpx;
+  border: 1rpx solid #e5e6eb;
+  border-radius: 16rpx;
+  background: #fafbfb;
+}
+
+.charge-card.current {
+  border-color: #b7d4cf;
+  background: $primary-light;
+}
+
+.charge-card.cancelled {
+  opacity: 0.62;
+}
+
+.charge-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.charge-no {
+  flex: 1;
+  min-width: 0;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: $text-primary;
+}
+
+.charge-meta {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: $text-secondary;
+}
+
+.btn-row {
+  display: flex;
+  gap: 12rpx;
+  margin-top: 12rpx;
+}
+
+.btn-row .btn {
+  flex: 1;
+  margin-top: 0;
+}
+
 .no,
 .section {
   font-size: 32rpx;
@@ -904,6 +1060,10 @@ function finish() {
   display: block;
   font-size: 24rpx;
   line-height: 1.5;
+}
+
+.route-card .hint {
+  margin-top: 8rpx;
 }
 
 .downstream-row,
@@ -989,6 +1149,21 @@ function finish() {
   color: #fff;
   font-size: 28rpx;
   border-radius: 12rpx;
+}
+
+.route-card .btn {
+  height: 72rpx;
+  line-height: 72rpx;
+}
+
+.btn::after {
+  border: none;
+}
+
+.btn.ghost {
+  background: #fff;
+  color: $primary;
+  border: 1rpx solid #b7d4cf;
 }
 
 .empty {
