@@ -28,14 +28,20 @@
           <text class="filter-btn-text">{{ centerLabel }}</text>
           <text class="filter-arrow">▾</text>
         </view>
+        <view
+          class="filter-btn"
+          :class="{ open: sheet === 'position', active: Boolean(positionFilter) }"
+          @tap="toggleSheet('position')"
+        >
+          <text class="filter-btn-text">{{ positionLabel }}</text>
+          <text class="filter-arrow">▾</text>
+        </view>
       </view>
-      <view class="reach-row">
+      <view class="reach-row" @tap="toggleOnlyReached">
         <text class="reach-label">仅看到达本阶段</text>
-        <switch
-          :checked="onlyReached"
-          color="#307068"
-          @change="onOnlyReachedChange"
-        />
+        <view class="reach-switch" :class="{ on: onlyReached }">
+          <view class="reach-knob" />
+        </view>
       </view>
     </view>
 
@@ -71,7 +77,10 @@
           <text class="title">{{ cardTitle(item) }}</text>
           <view class="title-side">
             <StatusTag :text="statusText(item)" />
-            <text v-if="item.status === 'done'" class="step-progress done-progress">
+            <text
+              v-if="(item.status === 'done' || item.cardMode === 'order') && item.instructionMode !== 'light'"
+              class="step-progress done-progress"
+            >
               步骤进度 {{ stepProgressText(item) }}
             </text>
           </view>
@@ -164,12 +173,13 @@ import {
   round3,
   todayStamp,
 } from '@/utils/batchExecution'
-import { canOperateStep, canSeeAllOrders, orderHasOperableStep, stepPositionNames } from '@/utils/batchVisibility'
+import { canOperateStep, canSeeAllOrders, isWorkCenterManager, orderHasOperableStep, stepPositionNames } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 
 const keyword = ref('')
 const statusFilter = ref('running')
 const centerFilter = ref('')
+const positionFilter = ref('')
 const orders = ref([])
 const user = ref(getUser())
 const dateFrom = ref('')
@@ -178,8 +188,8 @@ const datePreset = ref('all')
 const sheet = ref('')
 const onlyReached = ref(false)
 
-function onOnlyReachedChange(e) {
-  onlyReached.value = Boolean(e?.detail?.value)
+function toggleOnlyReached() {
+  onlyReached.value = !onlyReached.value
 }
 
 const timeOptions = [
@@ -192,9 +202,9 @@ const timeOptions = [
 ]
 
 /**
- * 现场列表：执行中一道工序一张卡。
+ * 现场列表：执行中、已确认仍按工序出卡。
  * 时序关：本岗各道都出卡；时序开：只出已轮到的工序。
- * 已完成的指令不再操作，整单一张卡，详情里看全部阶段。
+ * 全部：未完成和已完成都合在一起，整单一张卡。
  */
 const fieldOrders = computed(() => {
   const sequential = isBatchStepSequential()
@@ -236,10 +246,23 @@ const fieldOrders = computed(() => {
   return cards
 })
 
+/** 全部：一单一卡，不按工序拆。负责人看所辖工作中心的指令。 */
+const orderCards = computed(() => {
+  const seeAll = canSeeAllOrders(user.value)
+  return orders.value
+    .filter((row) => row.status !== 'pending_release' && row.instructionRole !== 'route')
+    .filter((order) => {
+      if (seeAll || isWorkCenterManager(user.value, order.workCenter)) return true
+      if (order.instructionMode === 'light') return true
+      return orderHasOperableStep(order, user.value)
+    })
+    .map((order) => ({ ...order, cardKey: order.id, listStep: null, cardMode: 'order' }))
+})
+
 function inExecutionQueue(row) {
   if (row.status !== 'running') return false
   if (routeMainLocked(listAllOrders(), row)) return false
-  if (row.instructionMode === 'light') return true
+  if (row.instructionMode === 'light') return row.cardMode !== 'order'
   const step = row.listStep
   if (!step) return false
   // 确认本步后指令仍执行中：投料、产出、化验还能做，卡片继续留在执行队列。
@@ -265,19 +288,38 @@ function stageReached(row) {
   return isStepSequenceOpen(row, step, true)
 }
 
+function orderReached(order) {
+  if (order.status !== 'running') return true
+  if (order.instructionMode === 'light') return true
+  const steps = (order.steps || []).filter((step) => step.enabledOnOrder !== false)
+  return steps.some((step) => stageReached({ ...order, listStep: step }))
+}
+
 const tabs = computed(() => {
-  const all = fieldOrders.value.filter((row) => !onlyReached.value || stageReached(row))
+  const steps = fieldOrders.value.filter((row) => !onlyReached.value || stageReached(row))
+  const ordersInAll = orderCards.value.filter((row) => !onlyReached.value || orderReached(row))
   return [
-    { label: '执行中', value: 'running', count: all.filter((row) => inExecutionQueue(row)).length },
-    { label: '已确认', value: 'handed', count: all.filter((row) => handedOff(row)).length },
-    { label: '已完成', value: 'done', count: all.filter((row) => row.status === 'done').length },
-    { label: '全部', value: '', count: all.length },
+    { label: '执行中', value: 'running', count: steps.filter((row) => inExecutionQueue(row)).length },
+    { label: '已确认', value: 'handed', count: steps.filter((row) => handedOff(row)).length },
+    { label: '全部', value: '', count: ordersInAll.length },
   ]
 })
 
 const centerOptions = computed(() => {
   const names = [...new Set(fieldOrders.value.map((row) => row.workCenter).filter(Boolean))]
   return [{ value: '', label: '全部工作中心' }, ...names.map((name) => ({ value: name, label: name }))]
+})
+
+const positionOptions = computed(() => {
+  const names = []
+  orders.value.forEach((order) => {
+    ;(order.steps || []).forEach((step) => {
+      stepPositionNames(step).forEach((name) => {
+        if (!names.includes(name)) names.push(name)
+      })
+    })
+  })
+  return [{ value: '', label: '全部岗位' }, ...names.map((name) => ({ value: name, label: name }))]
 })
 
 const timeLabel = computed(() => {
@@ -290,34 +332,35 @@ const centerLabel = computed(() => {
   return centerFilter.value
 })
 
+const positionLabel = computed(() => {
+  if (!positionFilter.value) return '岗位'
+  return positionFilter.value
+})
+
 const sheetOptions = computed(() => {
   if (sheet.value === 'time') return timeOptions
   if (sheet.value === 'center') return centerOptions.value
+  if (sheet.value === 'position') return positionOptions.value
   return []
 })
 
 const sheetSelected = computed(() => {
   if (sheet.value === 'time') return datePreset.value
   if (sheet.value === 'center') return centerFilter.value
+  if (sheet.value === 'position') return positionFilter.value
   return ''
 })
 
 const list = computed(() => {
   const text = keyword.value.trim()
-  const rows = fieldOrders.value.filter((row) => {
+  const source = statusFilter.value ? fieldOrders.value : orderCards.value
+  const rows = source.filter((row) => {
     if (statusFilter.value === 'running' && !inExecutionQueue(row)) return false
     if (statusFilter.value === 'handed' && !handedOff(row)) return false
-    if (
-      statusFilter.value &&
-      statusFilter.value !== 'running' &&
-      statusFilter.value !== 'handed' &&
-      row.status !== statusFilter.value
-    ) {
-      return false
-    }
     if (centerFilter.value && row.workCenter !== centerFilter.value) return false
+    if (!matchPosition(row)) return false
     if (!matchCreatedAt(row)) return false
-    if (onlyReached.value && !stageReached(row)) return false
+    if (onlyReached.value && !(statusFilter.value ? stageReached(row) : orderReached(row))) return false
     if (!text) return true
     const step = row.listStep
     const stepNames = (row.steps || []).map((item) => item.name || '').join(' ')
@@ -338,19 +381,36 @@ const list = computed(() => {
   })
   return rows
     .slice()
-    .sort(
-      (a, b) =>
+    .sort((a, b) => {
+      if (!statusFilter.value) {
+        return (
+          Number(a.status === 'done') - Number(b.status === 'done') ||
+          releaseTimeOf(a).localeCompare(releaseTimeOf(b)) ||
+          String(a.batchNo || '').localeCompare(String(b.batchNo || ''))
+        )
+      }
+      return (
         Number(stageReached(b)) - Number(stageReached(a)) ||
         releaseTimeOf(a).localeCompare(releaseTimeOf(b)) ||
         String(a.batchNo || '').localeCompare(String(b.batchNo || '')) ||
-        (Number(a.listStep?.stepNo) || 0) - (Number(b.listStep?.stepNo) || 0),
-    )
+        (Number(a.listStep?.stepNo) || 0) - (Number(b.listStep?.stepNo) || 0)
+      )
+    })
 })
 
 function dayOffset(days) {
   const d = new Date()
   d.setDate(d.getDate() + days)
   return todayStamp(d)
+}
+
+function matchPosition(row) {
+  const wanted = positionFilter.value
+  if (!wanted) return true
+  if (row.instructionMode === 'light') return false
+  const step = row.listStep
+  if (step) return stepPositionNames(step).includes(wanted)
+  return (row.steps || []).some((item) => item.enabledOnOrder !== false && stepPositionNames(item).includes(wanted))
 }
 
 function matchCreatedAt(row) {
@@ -408,6 +468,7 @@ function closeSheet() {
 function pickSheet(value) {
   if (sheet.value === 'time') applyDatePreset(value)
   if (sheet.value === 'center') centerFilter.value = value
+  if (sheet.value === 'position') positionFilter.value = value
   closeSheet()
 }
 
@@ -439,6 +500,7 @@ function statusText(item) {
 }
 
 function showProcessBlock(item) {
+  if (item.cardMode === 'order') return false
   return !(item.status === 'done' && !item.listStep)
 }
 
@@ -712,16 +774,20 @@ function goExecute(item) {
 
 .toolbar {
   margin-bottom: 16rpx;
+  padding: 16rpx;
+  background: $bg-card;
+  border-radius: 20rpx;
+  box-shadow: 0 4rpx 16rpx rgba(31, 35, 41, 0.04);
 }
 
 .search-field {
   display: flex;
   align-items: center;
-  gap: 12rpx;
-  height: 64rpx;
-  padding: 0 24rpx;
-  background: $bg-card;
-  border-radius: 32rpx;
+  gap: 10rpx;
+  height: 68rpx;
+  padding: 0 20rpx;
+  background: #f5f6f8;
+  border-radius: 12rpx;
   box-sizing: border-box;
 }
 
@@ -733,36 +799,64 @@ function goExecute(item) {
 
 .search-input {
   flex: 1;
-  height: 64rpx;
-  font-size: 28rpx;
+  height: 68rpx;
+  font-size: 26rpx;
   color: $text-primary;
+  background: transparent;
+}
+
+.search-input :deep(.uni-input-placeholder),
+.search-input :deep(.input-placeholder) {
+  color: #86909c;
 }
 
 .filter-row {
   display: flex;
-  gap: 16rpx;
-  margin-top: 16rpx;
+  gap: 12rpx;
+  margin-top: 12rpx;
 }
 
 .reach-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 16rpx;
-  height: 72rpx;
-  padding: 0 12rpx 0 24rpx;
-  border-radius: 12rpx;
-  background: $bg-card;
+  margin-top: 4rpx;
+  height: 64rpx;
+  padding: 0 8rpx 0 4rpx;
 }
 
 .reach-label {
   font-size: 26rpx;
-  color: $text-primary;
+  color: $text-secondary;
 }
 
-.reach-row switch {
-  transform: scale(0.82);
-  transform-origin: center right;
+.reach-switch {
+  position: relative;
+  width: 76rpx;
+  height: 44rpx;
+  border-radius: 999rpx;
+  background: #d9dce1;
+  transition: background 0.18s ease;
+}
+
+.reach-switch.on {
+  background: $primary;
+}
+
+.reach-knob {
+  position: absolute;
+  top: 4rpx;
+  left: 4rpx;
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2rpx 6rpx rgba(31, 35, 41, 0.16);
+  transition: transform 0.18s ease;
+}
+
+.reach-switch.on .reach-knob {
+  transform: translateX(32rpx);
 }
 
 .tabs {
@@ -798,13 +892,13 @@ function goExecute(item) {
   flex: 1;
   min-width: 0;
   height: 64rpx;
-  padding: 0 16rpx;
-  background: $bg-card;
+  padding: 0 20rpx;
+  background: #f5f6f8;
   border-radius: 12rpx;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6rpx;
+  justify-content: space-between;
+  gap: 8rpx;
 }
 
 .filter-btn.open,
@@ -813,7 +907,8 @@ function goExecute(item) {
 }
 
 .filter-btn-text {
-  max-width: 140rpx;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

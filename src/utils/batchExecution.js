@@ -1630,8 +1630,11 @@ export function completionErrors(order) {
 export function applyCompleteOrder(state, { orderId, operator, at }) {
   const order = findOrder(state, orderId)
   assertRunning(order)
-  const errors = completionErrors(order)
-  if (errors.length) throw new Error(errors[0])
+  // 与 Web 一致：手动完成不校验工序、投料、产出。轻量指令仍按原完成条件。
+  if (order.instructionMode === 'light') {
+    const errors = completionErrors(order)
+    if (errors.length) throw new Error(errors[0])
+  }
   order.status = 'done'
   order.completedBy = operator || ''
   order.completedAt = at

@@ -109,9 +109,9 @@
       <button v-if="canAddCharge" class="btn" @tap="addCharge">再开一槽</button>
       <text class="hint">再开一槽后请到 Web 下发或删除；待下发子令删除后不再展示。</text>
       <button class="btn" @tap="goOverview">全路线总览</button>
-      <button v-if="canSeeAll && order.status === 'running'" class="btn" @tap="finishMain">完成主令</button>
+      <button v-if="canFinishMain && order.status === 'running'" class="btn" @tap="finishMain">完成主令</button>
       <text v-if="order.status === 'done'" class="hint">主令已完成，各槽不能再投料、产出或确认。</text>
-      <text v-else-if="!canSeeAll" class="hint">完成主令请由班长或全权限账号操作。</text>
+      <text v-else-if="!canFinishMain" class="hint">完成主令请由该工作中心负责人或管理员操作。</text>
     </view>
 
     <view v-if="order.status === 'pending_release'" class="banner">下发、作废留在 Web。下发后才能在这里执行。</view>
@@ -226,7 +226,7 @@
       <text class="section">{{ order.routeInstructionId ? '完成子令' : '完成指令' }}</text>
       <text class="hint">{{ completeHint }}</text>
       <button
-        v-if="canSeeAll"
+        v-if="canFinish"
         class="btn"
         :disabled="completeHint !== '可以完成'"
         @tap="finish"
@@ -247,7 +247,6 @@ import { BATCH_EXECUTION_EVENT, addRouteCharge, completeOrder, completeRouteMain
 import { canMergeSpawnOutputs, intersectDownstreamFormulaIds, outputDownstreamRemainQty } from '@/utils/downstreamSpawn'
 import {
   ORDER_STATUS_LABEL,
-  completionErrors,
   gateLabel,
   isStepConfirmed,
   listFeedPostings,
@@ -260,7 +259,7 @@ import { isBatchStepSequential } from '@/store/batchOrderStore'
 import { isSpawnBranchOrderEnabled } from '@/config/featureFlags'
 
 const spawnBranchOrderEnabled = isSpawnBranchOrderEnabled()
-import { canOperateStep, canSeeAllOrders, orderVisibleToUser, stepPositionNames } from '@/utils/batchVisibility'
+import { canCompleteBatchOrder, canOperateStep, canSeeAllOrders, isWorkCenterManager, orderVisibleToUser, stepPositionNames } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 import {
   isRouteEntryStage,
@@ -527,6 +526,8 @@ const feedGroups = computed(() => {
     }))
 })
 const canSeeAll = computed(() => canSeeAllOrders(user.value))
+const canFinish = computed(() => canCompleteBatchOrder(user.value, order.value))
+const canFinishMain = computed(() => isWorkCenterManager(user.value, order.value?.workCenter))
 const downstreamRows = computed(() =>
   (order.value?.outputsPosted || [])
     .filter((row) => row.downstreamSpawnEnabled || row.branchOrderId)
@@ -582,9 +583,8 @@ const spawnChoices = computed(() => {
 })
 const completeHint = computed(() => {
   if (!order.value) return ''
-  if (!canSeeAll.value) return '完成指令请由班长/管理员在 Web 或全权限账号操作'
-  const errors = completionErrors(order.value)
-  return errors[0] || '可以完成'
+  if (!canFinish.value) return '完成指令请由该工作中心负责人或管理员操作'
+  return '可以完成'
 })
 
 function snapshotOrder(raw) {
@@ -763,6 +763,9 @@ function finishMain() {
     success(res) {
       if (!res.confirm) return
       try {
+        if (!isWorkCenterManager(user.value, order.value?.workCenter)) {
+          throw new Error('只有该工作中心负责人可以完成主令')
+        }
         completeRouteMain(orderId.value, getUser()?.displayName || '')
         uni.showToast({ title: '主令已完成', icon: 'none' })
         reload()
@@ -795,7 +798,7 @@ function openSpawn(rows) {
 
 function finish() {
   try {
-    if (!canSeeAllOrders(user.value)) throw new Error('本岗不可完成整张指令')
+    if (!canCompleteBatchOrder(user.value, order.value)) throw new Error('只有该工作中心负责人可以完成指令')
     completeOrder(orderId.value, getUser()?.displayName || '')
     order.value = snapshotOrder(getOrder(orderId.value))
     uni.showToast({ title: getOrder(orderId.value)?.routeInstructionId ? '子令已完成' : '指令已完成', icon: 'success' })

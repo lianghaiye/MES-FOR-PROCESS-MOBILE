@@ -33,7 +33,21 @@ export const DEMO_USERS = [
     positions: ['储运岗'],
     workCenters: ['反应车间'],
   },
+  {
+    username: 'zhangsan',
+    displayName: '张三',
+    factory: '锂盐一厂',
+    seeAll: false,
+    positions: ['班长'],
+    workCenters: ['反应车间', '酸浸一线'],
+  },
 ]
+
+/** 与 Web 工作中心主数据负责人一致，按姓名匹配登录人。 */
+export const WORK_CENTER_MANAGERS = {
+  反应车间: ['张三'],
+  酸浸一线: ['张三', '王五'],
+}
 
 export function findDemoUser(username) {
   const key = String(username || '').trim().toLowerCase()
@@ -41,4 +55,4 @@ export function findDemoUser(username) {
 }
 
 export const DEMO_ACCOUNT_TIP =
-  '演示：admin 全看；peiliao 配料岗；fanying 反应岗；chuyun 储运岗（密码任意）'
+  '演示：admin 全看；peiliao 配料岗；fanying 反应岗；chuyun 储运岗；zhangsan 工作中心负责人（密码任意）'

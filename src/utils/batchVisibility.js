@@ -1,4 +1,5 @@
 /** 按登录人岗位 + 工作中心过滤批次指令与可操作工艺阶段 */
+import { WORK_CENTER_MANAGERS } from '../mock/mobileUsers.js'
 import { isStepSequenceOpen } from './batchExecution.js'
 
 function cleanList(list) {
@@ -20,6 +21,22 @@ export function stepPositionNames(step) {
 
 export function canSeeAllOrders(user) {
   return Boolean(user?.seeAll)
+}
+
+/** 登录人是否为该工作中心负责人。管理员视为可管全部中心。 */
+export function isWorkCenterManager(user, workCenter) {
+  if (canSeeAllOrders(user)) return true
+  const name = String(user?.displayName || '').trim()
+  const center = String(workCenter || '').trim()
+  if (!name || !center) return false
+  return (WORK_CENTER_MANAGERS[center] || []).includes(name)
+}
+
+/** 工作中心负责人可以完成该中心的指令。 */
+export function canCompleteBatchOrder(user, order) {
+  if (!order || order.status !== 'running') return false
+  if (canSeeAllOrders(user)) return true
+  return isWorkCenterManager(user, order.workCenter)
 }
 
 /** 指令工作中心是否落在登录人所属工作中心内 */
@@ -70,17 +87,20 @@ export function actionableStepsForUser(order, user, isStepConfirmed, { sequentia
  * 列表可见。
  * 时序开启且本岗阶段还没轮到：整单不出现。
  * 本岗阶段都已确认：执行中不再排队，全部里仍可查看。
- * 已完成：工作中心和岗位匹配过的指令可在完成里查看。
+ * 已完成：工作中心和岗位匹配过的指令可在全部里查看。负责人可看所辖工作中心的指令。
  */
 export function orderVisibleToUser(order, user, options = {}) {
   if (!order) return false
   if (order.instructionMode === 'light') {
     if (order.status === 'pending_release') return canSeeAllOrders(user)
-    if (canSeeAllOrders(user)) return true
+    if (canSeeAllOrders(user) || isWorkCenterManager(user, order.workCenter)) {
+      return orderWorkCenterMatched(order, user)
+    }
     return orderWorkCenterMatched(order, user)
   }
   const sequential = Boolean(options.sequential)
   const isStepConfirmed = options.isStepConfirmed
+  if (isWorkCenterManager(user, order.workCenter) && orderWorkCenterMatched(order, user)) return true
   if (order.status === 'running') {
     if (!canSeeAllOrders(user) && !orderWorkCenterMatched(order, user)) return false
     const openMine = actionableStepsForUser(order, user, isStepConfirmed, { sequential })
