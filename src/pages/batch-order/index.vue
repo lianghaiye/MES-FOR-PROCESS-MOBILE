@@ -29,6 +29,14 @@
           <text class="filter-arrow">▾</text>
         </view>
       </view>
+      <view class="reach-row">
+        <text class="reach-label">仅看到达本阶段</text>
+        <switch
+          :checked="onlyReached"
+          color="#307068"
+          @change="onOnlyReachedChange"
+        />
+      </view>
     </view>
 
     <scroll-view scroll-x class="tabs">
@@ -61,7 +69,12 @@
       <view class="card-top">
         <view class="title-row">
           <text class="title">{{ cardTitle(item) }}</text>
-          <StatusTag :text="statusText(item)" />
+          <view class="title-side">
+            <StatusTag :text="statusText(item)" />
+            <text v-if="item.status === 'done'" class="step-progress done-progress">
+              步骤进度 {{ stepProgressText(item) }}
+            </text>
+          </view>
         </view>
         <text v-if="productLine(item)" class="sub">{{ productLine(item) }}</text>
         <view v-if="item.status === 'running'" class="facts">
@@ -69,12 +82,19 @@
           <text class="fact">{{ item.instructionMode === 'light' ? lightPlanText(item) : `数量 ${qtyText(item)}` }}</text>
           <text v-if="startedText(item)" class="fact">开工 {{ startedText(item) }}</text>
         </view>
+        <view v-else-if="item.status === 'done'" class="facts">
+          <text class="fact">{{ item.workCenter || '未指定工作中心' }}</text>
+          <text class="fact">下达数量 {{ doneQtyText(item) }}</text>
+          <text class="fact">{{ doneTimeText(item) }}</text>
+          <text class="fact">实投 {{ doneFeedText(item) }}</text>
+          <text class="fact">产出 {{ doneOutputText(item) }}</text>
+        </view>
         <text v-else class="meta">{{ cardMeta(item) }}</text>
       </view>
 
-      <view class="divider" />
+      <view v-if="showProcessBlock(item)" class="divider" />
 
-      <view class="card-process">
+      <view v-if="showProcessBlock(item)" class="card-process">
         <view class="process-title-row">
           <text class="process-name">{{ displayStepName(item) }}</text>
           <text class="step-progress">步骤进度 {{ stepProgressText(item) }}</text>
@@ -133,18 +153,18 @@ import { ref, computed } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import StatusTag from '@/components/StatusTag.vue'
 import { isBatchStepSequential, listAllOrders, listOrders } from '@/store/batchOrderStore'
-import { routeMainLocked } from '@/utils/routeInstruction'
+import { chargeSegmentOpen, routeMainLocked } from '@/utils/routeInstruction'
 import {
   ORDER_STATUS_LABEL,
   currentStep,
   gateLabel,
   isStepConfirmed,
   isStepSequenceOpen,
-  listCardHint,
   prevStepWeakHint,
+  round3,
   todayStamp,
 } from '@/utils/batchExecution'
-import { canOperateStep, canSeeAllOrders, stepPositionNames } from '@/utils/batchVisibility'
+import { canOperateStep, canSeeAllOrders, orderHasOperableStep, stepPositionNames } from '@/utils/batchVisibility'
 import { getUser, isLoggedIn } from '@/utils/auth'
 
 const keyword = ref('')
@@ -156,6 +176,11 @@ const dateFrom = ref('')
 const dateTo = ref('')
 const datePreset = ref('all')
 const sheet = ref('')
+const onlyReached = ref(false)
+
+function onOnlyReachedChange(e) {
+  onlyReached.value = Boolean(e?.detail?.value)
+}
 
 const timeOptions = [
   { value: 'all', label: '全部时间' },
@@ -167,8 +192,9 @@ const timeOptions = [
 ]
 
 /**
- * 现场列表：一道工序一张卡。
+ * 现场列表：执行中一道工序一张卡。
  * 时序关：本岗各道都出卡；时序开：只出已轮到的工序。
+ * 已完成的指令不再操作，整单一张卡，详情里看全部阶段。
  */
 const fieldOrders = computed(() => {
   const sequential = isBatchStepSequential()
@@ -178,6 +204,11 @@ const fieldOrders = computed(() => {
     .filter((row) => row.status !== 'pending_release' && row.instructionRole !== 'route')
     .forEach((order) => {
       if (order.instructionMode === 'light') {
+        cards.push({ ...order, cardKey: order.id, listStep: null })
+        return
+      }
+      if (order.status === 'done') {
+        if (!seeAll && !orderHasOperableStep(order, user.value)) return
         cards.push({ ...order, cardKey: order.id, listStep: null })
         return
       }
@@ -211,25 +242,35 @@ function inExecutionQueue(row) {
   if (row.instructionMode === 'light') return true
   const step = row.listStep
   if (!step) return false
-  if (isStepConfirmed(row, step.stepNo)) return false
+  // 确认本步后指令仍执行中：投料、产出、化验还能做，卡片继续留在执行队列。
   if (!canOperateStep(step, user.value) && !canSeeAllOrders(user.value)) return false
   return isStepSequenceOpen(row, step, isBatchStepSequential())
 }
 
 function handedOff(row) {
-  if (row.status !== 'running' || inExecutionQueue(row)) return false
+  if (row.status !== 'running') return false
   const step = row.listStep
   if (!step) return false
   if (!isStepConfirmed(row, step.stepNo)) return false
   return canOperateStep(step, user.value) || canSeeAllOrders(user.value)
 }
 
+/** 前序阶段已确认，料已到这张卡对应的工序。时序关闭时未到达的卡仍会出，只是排在后面。 */
+function stageReached(row) {
+  if (row.status !== 'running') return true
+  if (row.instructionMode === 'light') return true
+  if (row.instructionRole === 'charge' && !chargeSegmentOpen(listAllOrders(), row, true)) return false
+  const step = row.listStep
+  if (!step) return true
+  return isStepSequenceOpen(row, step, true)
+}
+
 const tabs = computed(() => {
-  const all = fieldOrders.value
+  const all = fieldOrders.value.filter((row) => !onlyReached.value || stageReached(row))
   return [
     { label: '执行中', value: 'running', count: all.filter((row) => inExecutionQueue(row)).length },
-    { label: '本岗已确认', value: 'handed', count: all.filter((row) => handedOff(row)).length },
-    { label: '完成', value: 'done', count: all.filter((row) => row.status === 'done').length },
+    { label: '已确认', value: 'handed', count: all.filter((row) => handedOff(row)).length },
+    { label: '已完成', value: 'done', count: all.filter((row) => row.status === 'done').length },
     { label: '全部', value: '', count: all.length },
   ]
 })
@@ -276,8 +317,10 @@ const list = computed(() => {
     }
     if (centerFilter.value && row.workCenter !== centerFilter.value) return false
     if (!matchCreatedAt(row)) return false
+    if (onlyReached.value && !stageReached(row)) return false
     if (!text) return true
     const step = row.listStep
+    const stepNames = (row.steps || []).map((item) => item.name || '').join(' ')
     return [
       row.batchNo,
       row.routeBatchNo,
@@ -287,6 +330,7 @@ const list = computed(() => {
       row.formulaName,
       step?.name,
       step ? `${step.stepNo}.${step.name || ''}` : '',
+      row.status === 'done' ? stepNames : '',
       mainBatchNo(row),
     ]
       .join(' ')
@@ -296,12 +340,10 @@ const list = computed(() => {
     .slice()
     .sort(
       (a, b) =>
-        String(routeGroupKey(a)).localeCompare(String(routeGroupKey(b))) ||
-        (Number(a.formulaSeq) || 0) - (Number(b.formulaSeq) || 0) ||
-        (Number(a.campaignSeq) || 1) - (Number(b.campaignSeq) || 1) ||
+        Number(stageReached(b)) - Number(stageReached(a)) ||
+        releaseTimeOf(a).localeCompare(releaseTimeOf(b)) ||
         String(a.batchNo || '').localeCompare(String(b.batchNo || '')) ||
-        (Number(a.listStep?.stepNo) || 0) - (Number(b.listStep?.stepNo) || 0) ||
-        sortScore(b) - sortScore(a),
+        (Number(a.listStep?.stepNo) || 0) - (Number(b.listStep?.stepNo) || 0),
     )
 })
 
@@ -392,7 +434,12 @@ onPullDownRefresh(() => {
 })
 
 function statusText(item) {
+  if (item.status === 'done') return '已完成'
   return ORDER_STATUS_LABEL[item.status] || item.status
+}
+
+function showProcessBlock(item) {
+  return !(item.status === 'done' && !item.listStep)
 }
 
 function routeGroupKey(item) {
@@ -481,6 +528,42 @@ function qtyText(item) {
   return `${item.qty} ${item.unit}`
 }
 
+function doneQtyText(item) {
+  if (item.instructionMode === 'light') return lightPlanText(item)
+  return qtyText(item)
+}
+
+function clockText(raw) {
+  const text = String(raw || '').trim()
+  return text ? text.slice(0, 16) : '—'
+}
+
+function doneTimeText(item) {
+  const start = clockText(item.releasedAt || item.createdAt)
+  const end = clockText(item.completedAt)
+  return `开工 ${start} · 完工 ${end}`
+}
+
+function sumQtyByUnit(rows, qtyKey, fallbackUnit) {
+  const map = new Map()
+  ;(rows || []).forEach((row) => {
+    const qty = Number(row?.[qtyKey])
+    if (!Number.isFinite(qty)) return
+    const unit = row.unit || fallbackUnit || ''
+    map.set(unit, round3((map.get(unit) || 0) + qty))
+  })
+  const parts = [...map.entries()].map(([unit, qty]) => `${qty}${unit ? ` ${unit}` : ''}`)
+  return parts.length ? parts.join(' + ') : '—'
+}
+
+function doneFeedText(item) {
+  return sumQtyByUnit(item.feeds, 'actualQty', item.unit)
+}
+
+function doneOutputText(item) {
+  return sumQtyByUnit(item.outputsPosted, 'qty', item.unit)
+}
+
 function lightPlanText(item) {
   const name = { feed: '投料', output: '产出', batch: '批次' }[item.planQtyBasis]
   if (!name) return '—'
@@ -506,7 +589,7 @@ function startedText(item) {
 function handedHint(item) {
   const step = resolveStep(item)
   const current = currentStep(item)
-  const mine = step?.name ? `本岗已确认「${step.name}」` : '本岗已确认'
+  const mine = step?.name ? `已确认「${step.name}」` : '已确认'
   return current ? `${mine} · 当前在「${current.name}」` : mine
 }
 function cardMeta(item) {
@@ -533,6 +616,7 @@ function resolveStep(item) {
 function displayStepName(item) {
   if (item.instructionMode === 'light') return '投料 / 产出'
   if (item.status === 'pending_release') return '待 Web 下发'
+  if (item.status === 'done' && !item.listStep) return '已完成'
   const step = resolveStep(item)
   if (!step) return item.status === 'done' ? '已完成' : '—'
   const name = step.name || '—'
@@ -543,6 +627,7 @@ function stepStateText(item) {
   if (item.instructionMode === 'light') return ''
   if (item.status === 'pending_release') return '待 Web 下发'
   const step = resolveStep(item)
+  if (item.status === 'done' && !item.listStep) return ''
   if (!step) return item.status === 'done' ? '已完成' : ''
   if (item.status === 'done' || (item.listStep && isStepConfirmed(item, item.listStep.stepNo))) {
     return '已确认'
@@ -558,24 +643,8 @@ function stepProgressText(item) {
   return `${done}/${steps.length}`
 }
 
-function cardHint(item) {
-  const step = resolveStep(item)
-  return listCardHint(item, step, {
-    canOperate: step ? canOperateStep(step, user.value) : false,
-  })
-}
-
 function prevHint(item) {
   return prevStepWeakHint(item, resolveStep(item)) || { text: '', kind: '' }
-}
-
-function sortScore(item) {
-  const kind = cardHint(item).kind
-  if (kind === 'blocked') return 40
-  if (kind === 'ready') return 30
-  if (item.status === 'running') return 20
-  if (item.status === 'pending_release') return 10
-  return 0
 }
 
 function cardSourceLabel(item) {
@@ -591,8 +660,9 @@ function cardSourceLabel(item) {
 }
 
 function processMeta(item) {
-  const step = resolveStep(item)
   const source = cardSourceLabel(item)
+  if (item.status === 'done' && !item.listStep) return source || '—'
+  const step = resolveStep(item)
   if (!step) return source || '—'
   const positions = stepPositionNames(step)
   const parts = [
@@ -672,6 +742,27 @@ function goExecute(item) {
   display: flex;
   gap: 16rpx;
   margin-top: 16rpx;
+}
+
+.reach-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16rpx;
+  height: 72rpx;
+  padding: 0 12rpx 0 24rpx;
+  border-radius: 12rpx;
+  background: $bg-card;
+}
+
+.reach-label {
+  font-size: 26rpx;
+  color: $text-primary;
+}
+
+.reach-row switch {
+  transform: scale(0.82);
+  transform-origin: center right;
 }
 
 .tabs {
@@ -870,6 +961,18 @@ function goExecute(item) {
   align-items: flex-start;
   justify-content: space-between;
   gap: 16rpx;
+}
+
+.title-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8rpx;
+  flex-shrink: 0;
+}
+
+.done-progress {
+  margin-left: 0;
 }
 
 .title {

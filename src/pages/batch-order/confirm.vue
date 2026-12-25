@@ -3,7 +3,7 @@
     <view class="card">
       <text class="title">确认本步 · {{ step.stepNo }}. {{ step.name }}</text>
       <text class="hint">{{ order.batchNo }} · {{ order.productName }}</text>
-      <text class="hint">确认后不能再记过程实绩和过程化验。投料和产出在整单完成前仍可继续。</text>
+      <text class="hint">确认后不能再记过程实绩。投料、产出和化验在整单完成前仍可继续。</text>
     </view>
 
     <view v-if="operable && !confirmed" class="card">
@@ -377,7 +377,7 @@ function askConfirm() {
   }
   uni.showModal({
     title: '确认本步？',
-    content: `「${step.value?.name || '本步'}」确认后不能再记过程实绩和过程化验。投料和产出在整单完成前仍可继续。`,
+    content: `「${step.value?.name || '本步'}」确认后不能再记过程实绩。投料、产出和化验在整单完成前仍可继续。`,
     confirmText: '确认',
     confirmColor: '#307068',
     success(res) {

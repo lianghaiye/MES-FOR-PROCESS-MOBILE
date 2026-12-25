@@ -506,12 +506,16 @@ export function isStepSequenceOpen(order, step, sequential) {
   return previous.every((row) => isStepConfirmed(order, row.stepNo))
 }
 
-function assertStepOpen(state, order, step) {
-  if (isStepConfirmed(order, step.stepNo)) throw new Error('本步已确认')
+function assertStepSequence(state, order, step) {
   if (!sequenceEnabled(state)) return
   const previous = (order.steps || []).filter((row) => row.stepNo < step.stepNo)
   const blocked = previous.find((row) => !isStepConfirmed(order, row.stepNo))
   if (blocked) throw new Error(`请先确认「${blocked.name}」`)
+}
+
+function assertStepOpen(state, order, step) {
+  if (isStepConfirmed(order, step.stepNo)) throw new Error('本步已确认')
+  assertStepSequence(state, order, step)
 }
 
 export function chargeQtyCheck(order, rawQty) {
@@ -605,7 +609,8 @@ export function applyInitiateAssay(state, { orderId, stepNo, schemeId, sampleLoc
   const order = findOrder(state, orderId)
   assertRunning(order)
   const step = findStep(order, stepNo)
-  assertStepOpen(state, order, step)
+  // 确认本步后、指令完成前仍可发起化验，与 Web 一致。
+  assertStepSequence(state, order, step)
   const schemes = ensureStepAssaySchemes(step)
   const scheme = schemes.find((row) => row.id === schemeId)
   if (!scheme) throw new Error('化验方案不存在')
@@ -692,7 +697,7 @@ export function applyCompleteAssay(
   const order = findOrder(state, orderId)
   assertRunning(order)
   const step = findStep(order, stepNo)
-  assertStepOpen(state, order, step)
+  assertStepSequence(state, order, step)
   const bucket = ensureStepQcBucket(order, step.stepNo)
   const record = bucket.records.find((row) => row.id === recordId)
   if (!record) throw new Error('化验单不存在')

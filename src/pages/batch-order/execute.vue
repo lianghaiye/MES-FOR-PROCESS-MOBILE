@@ -15,7 +15,7 @@
         <text class="confirmed-title">本步已确认</text>
         <text class="confirmed-meta">{{ confirmInfo.operator || '—' }} · {{ confirmInfo.at || '—' }}</text>
         <text v-if="confirmInfo.equipmentName" class="confirmed-meta">执行设备 {{ confirmInfo.equipmentName }}</text>
-        <text class="confirmed-meta">过程实绩已锁定。投料和产出在整单完成前仍可继续。</text>
+        <text class="confirmed-meta">过程实绩已锁定。投料、产出和化验在整单完成前仍可继续。</text>
       </view>
     </view>
 
@@ -119,7 +119,7 @@
             <text class="assay-name">{{ scheme.name }}</text>
             <StatusTag :text="scheme.hardGate ? '硬门禁' : '只记录'" />
             <button
-              v-if="!confirmed && operable && schemeLaunchAction(scheme)"
+              v-if="operable && order.status === 'running' && schemeLaunchAction(scheme)"
               class="btn-sm"
               size="mini"
               @tap="goAssay(scheme)"

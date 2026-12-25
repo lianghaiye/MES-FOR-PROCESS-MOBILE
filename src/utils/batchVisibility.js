@@ -54,7 +54,7 @@ export function orderHasOperableStep(order, user) {
 }
 
 /**
- * 执行列表里仍要出现的阶段：本岗、未确认。
+ * 本岗尚未确认、且已轮到的阶段。用于找下一道待确认工序。
  * 时序开启时，前面阶段没确认完的不出现。
  */
 export function actionableStepsForUser(order, user, isStepConfirmed, { sequential = false } = {}) {
