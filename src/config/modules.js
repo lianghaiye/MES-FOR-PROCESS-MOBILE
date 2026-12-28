@@ -30,19 +30,10 @@ export const workbenchModules = [
   {
     key: 'shift-energy',
     title: '交班能耗',
-    desc: '按班登记用电、蒸汽和故障停时',
+    desc: '按班记账、交接提交和接班确认',
     icon: '⚡',
     color: '#fa8c16',
     path: '/pages/shift-energy/index',
-    placeholder: false,
-  },
-  {
-    key: 'shift-handover',
-    title: '交接班',
-    desc: '交班提交、接班确认和遗留事项',
-    icon: '🔁',
-    color: '#307068',
-    path: '/pages/shift-handover/index',
     placeholder: false,
   },
   {

@@ -7,7 +7,7 @@ import { getUser } from '@/utils/auth'
 import { listAllOrders } from '@/store/batchOrderStore'
 import { currentStep } from '@/utils/batchExecution'
 import { getQcList } from '@/utils/qcTaskBridge'
-import { SHIFT_LABEL } from '@/utils/shiftEnergyReportBridge'
+const SHIFT_LABEL = { day: '白班', night: '夜班' }
 import { loadEquipmentState } from '@/utils/equipmentTaskBridge'
 
 const STORAGE_KEY = 'i_doms_shift_handovers'

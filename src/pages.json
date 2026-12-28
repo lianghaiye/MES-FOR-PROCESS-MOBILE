@@ -104,6 +104,12 @@
       }
     },
     {
+      "path": "pages/shift-energy/detail",
+      "style": {
+        "navigationBarTitleText": "班组交班详情"
+      }
+    },
+    {
       "path": "pages/shift-handover/index",
       "style": {
         "navigationBarTitleText": "交接班",
