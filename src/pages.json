@@ -110,6 +110,18 @@
       }
     },
     {
+      "path": "pages/shift-energy/post-form",
+      "style": {
+        "navigationBarTitleText": "岗位交班填报"
+      }
+    },
+    {
+      "path": "pages/shift-energy/post-detail",
+      "style": {
+        "navigationBarTitleText": "岗位交班详情"
+      }
+    },
+    {
       "path": "pages/shift-handover/index",
       "style": {
         "navigationBarTitleText": "交接班",

@@ -10,8 +10,14 @@ import {
 } from '@/utils/shiftHandoverBridge'
 import {
   resolveShiftReportTemplate,
+  templateEquipmentRunItems,
   templateHasSection,
 } from '@/utils/shiftReportTemplateBridge'
+import {
+  buildEquipmentRunRows,
+  normalizeEquipmentRunRows,
+  validateEquipmentRunRows,
+} from '@/utils/shiftEquipmentRun'
 
 const STORAGE_KEY = 'i_doms_shift_energy_reports'
 
@@ -134,6 +140,7 @@ function normalizeRow(row = {}) {
     alarmNote: row.alarmNote || '',
     permitNote: row.permitNote || '',
     leftovers: Array.isArray(row.leftovers) ? row.leftovers : [],
+    equipmentRows: Array.isArray(row.equipmentRows) ? normalizeEquipmentRunRows(row.equipmentRows) : [],
     facts: row.facts && typeof row.facts === 'object' ? row.facts : {},
     rejectReason: row.rejectReason || '',
     outgoingBy: row.outgoingBy || '',
@@ -300,6 +307,11 @@ export function buildEmptyShiftReportForm(workCenterId = 'wc-acid-1') {
     conditionNote: '',
     alarmNote: '',
     permitNote: '',
+    equipmentRows: templateHasSection(resolveShiftReportTemplate({ workCenterId }), 'equipment_run')
+      ? buildEquipmentRunRows(
+          templateEquipmentRunItems(resolveShiftReportTemplate({ workCenterId }), workCenterId),
+        )
+      : [],
   }
 }
 
@@ -340,7 +352,13 @@ export function saveShiftEnergyReport(payload, id, reporterName) {
     String(payload.conditionNote || '').trim() ||
       String(payload.alarmNote || '').trim() ||
       String(payload.permitNote || '').trim() ||
-      leftovers.length,
+      leftovers.length ||
+      (Array.isArray(payload.equipmentRows) &&
+        payload.equipmentRows.some((row) =>
+          ['pressPlates', 'unloadPlates', 'feedM3', 'evaporateM3', 'startAt'].some(
+            (key) => row[key] !== null && row[key] !== undefined && row[key] !== '',
+          ),
+        )),
   )
   if (!hasEnergy && !hasSteam && !hasDown && !hasHandover) {
     throw new Error('请至少填写能耗、停时、工况或遗留事项中的一项')
@@ -372,6 +390,13 @@ export function saveShiftEnergyReport(payload, id, reporterName) {
     alarmNote: String(payload.alarmNote || '').trim(),
     permitNote: String(payload.permitNote || '').trim(),
     leftovers,
+    equipmentRows: normalizeEquipmentRunRows(
+      Array.isArray(payload.equipmentRows)
+        ? payload.equipmentRows
+        : buildEquipmentRunRows(
+            templateEquipmentRunItems(resolveShiftReportTemplate({ workCenterId }), workCenterId),
+          ),
+    ),
     facts: payload.facts || collectHandoverFacts(date, shift, workCenterId),
     feedRows: Array.isArray(payload.feedRows) ? payload.feedRows : undefined,
     outputRows: Array.isArray(payload.outputRows) ? payload.outputRows : undefined,
@@ -468,14 +493,15 @@ export function submitShiftEnergyReport(id) {
     if (!templateHasSection(template, 'handover_flow')) {
       throw new Error('当前交班模板未开启交班流程')
     }
-    if (templateHasSection(template, 'condition_note') && !String(row.conditionNote || '').trim()) {
-      throw new Error('请填写装置工况，无异常填「无」')
+    const abnormalOn = (template?.sections || []).some(
+      (sec) => sec && sec.enabled !== false && sec.type === 'text' && sec.textKey === 'abnormalities',
+    )
+    if (abnormalOn && !String(row.textValues?.abnormalities ?? row.abnormalities ?? '').trim()) {
+      throw new Error('请填写异常情况，无异常填「无」')
     }
-    if (templateHasSection(template, 'alarm_note') && !String(row.alarmNote || '').trim()) {
-      throw new Error('请填写报警，无报警填「无」')
-    }
-    if (templateHasSection(template, 'permit_note') && !String(row.permitNote || '').trim()) {
-      throw new Error('请填写作业许可，无许可填「无」')
+    if (templateHasSection(template, 'equipment_run')) {
+      const items = templateEquipmentRunItems(template, row.workCenterId)
+      if (items.length) validateEquipmentRunRows(buildEquipmentRunRows(items, row.equipmentRows))
     }
     row.facts = collectHandoverFacts(row.date, row.shift, row.workCenterId)
     row.status = 'pending'

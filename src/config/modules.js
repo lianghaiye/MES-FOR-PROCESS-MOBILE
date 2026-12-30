@@ -30,7 +30,7 @@ export const workbenchModules = [
   {
     key: 'shift-energy',
     title: '交班能耗',
-    desc: '按班记账、交接提交和接班确认',
+    desc: '岗位交班、班组记账和接班确认',
     icon: '⚡',
     color: '#fa8c16',
     path: '/pages/shift-energy/index',

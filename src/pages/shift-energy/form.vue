@@ -20,57 +20,94 @@
           <view class="picker">{{ centerLabels[centerIndex] || '请选择' }}</view>
         </picker>
       </view>
-      <view v-if="showEnergy" class="field">
-        <text class="label">用电量 (kWh)</text>
-        <input v-model="form.electricityKwh" class="input" type="digit" placeholder="本班表计，选填" />
-      </view>
-      <view v-if="showEnergy" class="field">
-        <text class="label">蒸汽 (t)</text>
-        <input v-model="form.steamTon" class="input" type="digit" placeholder="选填" />
-      </view>
-      <view v-if="showEnergy" class="field">
-        <text class="label">故障停时 (h)</text>
-        <input v-model="form.downtimeHours" class="input" type="digit" placeholder="无故障可空" />
-      </view>
-      <view v-if="showEnergy" class="field">
-        <text class="label">停时说明</text>
-        <input v-model="form.downtimeReason" class="input" placeholder="设备或原因，选填" />
-      </view>
-      <view v-if="showCondition" class="field">
-        <text class="label">装置工况</text>
-        <textarea v-model="form.conditionNote" class="textarea" placeholder="无异常填「无」" />
-      </view>
-      <view v-if="showAlarm" class="field">
-        <text class="label">报警</text>
-        <textarea v-model="form.alarmNote" class="textarea" placeholder="无报警填「无」" />
-      </view>
-      <view v-if="showPermit" class="field">
-        <text class="label">作业许可</text>
-        <textarea v-model="form.permitNote" class="textarea" placeholder="无许可填「无」" />
-      </view>
-      <view v-for="sec in textSections" :key="sec.textKey" class="field">
-        <text class="label">{{ sec.title || '说明' }}</text>
-        <textarea v-model="form.textValues[sec.textKey]" class="textarea" placeholder="选填" />
-      </view>
     </view>
 
-    <view v-if="showStatus" class="card">
-      <text class="section">本班状态</text>
-      <text v-if="showFeed || showOutput || showAssay" class="hint">投料 {{ (form.feedRows || []).length }} 种，产出 {{ (form.outputRows || []).length }} 种，化验 {{ (form.assayRows || []).length }} 单</text>
-      <text v-if="showRunning || showPendingQc || showPendingOutputs" class="hint">执行中批次 {{ (form.facts.runningOrders || []).length }}，待质检 {{ (form.facts.pendingQc || []).length }}，待处置产出 {{ (form.facts.pendingOutputs || []).length }}</text>
-      <text v-if="showParams || showTanks || showChecks" class="hint">过程参数 {{ (form.facts.processParams || []).length }}，罐体液位 {{ (form.facts.tankLevels || []).length }}，点检巡检异常 {{ (form.facts.checkIssues || []).length }}</text>
-      <button class="btn-plain" size="mini" @tap="reloadFacts">刷新本班状态</button>
+    <view class="card">
+      <text class="section">岗位交班</text>
+      <text v-if="!postRows.length" class="hint">本班还没有已提交的岗位交班</text>
+      <view v-for="item in postRows" :key="item.id" class="leftover">
+        <text>{{ item.position }} · {{ item.reporter }}</text>
+        <text class="hint">异常 {{ item.textValues?.abnormalities || item.abnormalities || '—' }}</text>
+        <text v-if="(item.equipmentRows || []).length" class="hint">{{ equipmentSummary(item) }}</text>
+      </view>
+      <button class="btn-plain" size="mini" @tap="applyPost">带入汇总</button>
     </view>
 
-    <view v-if="showLeftovers" class="card">
-      <text class="section">遗留事项</text>
-      <view v-for="(item, index) in form.leftovers" :key="item.id" class="leftover">
-        <input v-model="item.content" class="input" placeholder="事项，必填" />
-        <input v-model="item.owner" class="input" placeholder="责任人" />
-        <input v-model="item.dueText" class="input" placeholder="期限" />
-        <text class="remove" @tap="form.leftovers.splice(index, 1)">移除</text>
+    <view v-for="sec in fillSections" :key="sec.id || sec.type + (sec.textKey || '')">
+      <view v-if="sec.type === 'feed_summary'" class="card">
+        <text class="section">{{ sec.title || '投料汇总' }}</text>
+        <text class="hint">投料 {{ (form.feedRows || []).length }} 种</text>
+        <button class="btn-plain" size="mini" @tap="reloadFacts">刷新本班状态</button>
       </view>
-      <button class="btn-plain" size="mini" @tap="addLeftover">添加事项</button>
+      <view v-else-if="sec.type === 'output_summary'" class="card">
+        <text class="section">{{ sec.title || '产出汇总' }}</text>
+        <text class="hint">产出 {{ (form.outputRows || []).length }} 种</text>
+        <button class="btn-plain" size="mini" @tap="reloadFacts">刷新本班状态</button>
+      </view>
+      <view v-else-if="sec.type === 'assay_summary'" class="card">
+        <text class="section">{{ sec.title || '化验' }}</text>
+        <text class="hint">本班化验 {{ (form.assayRows || []).length }} 单</text>
+        <text class="hint">待质检 {{ (form.facts?.pendingQc || []).length }} 单</text>
+        <button class="btn-plain" size="mini" @tap="reloadFacts">刷新本班状态</button>
+      </view>
+      <view v-else-if="sec.type === 'energy'" class="card">
+        <text class="section">{{ sec.title || '能耗与停时' }}</text>
+        <view class="field">
+          <text class="label">用电量 (kWh)</text>
+          <input v-model="form.electricityKwh" class="input" type="digit" placeholder="本班表计，选填" />
+        </view>
+        <view class="field">
+          <text class="label">蒸汽 (t)</text>
+          <input v-model="form.steamTon" class="input" type="digit" placeholder="选填" />
+        </view>
+        <view class="field">
+          <text class="label">故障停时 (h)</text>
+          <input v-model="form.downtimeHours" class="input" type="digit" placeholder="无故障可空" />
+        </view>
+        <view class="field">
+          <text class="label">停时说明</text>
+          <input v-model="form.downtimeReason" class="input" placeholder="设备或原因，选填" />
+        </view>
+      </view>
+      <view v-else-if="sec.type === 'equipment_run'" class="card">
+        <text class="section">{{ sec.title || '设备运行' }}</text>
+        <text class="hint">工人填完后可带入汇总，班长可改。没有作业填 0。</text>
+        <view v-for="row in form.equipmentRows" :key="row.deviceId" class="device">
+          <text class="device-name">{{ row.deviceName }}{{ row.sourceReporter ? ` · ${row.sourceReporter}` : '' }}</text>
+          <view v-for="metric in metricsOfKind(row.metricKind)" :key="metric.key" class="field">
+            <text class="label">{{ metric.label }}{{ metric.unit ? ` (${metric.unit})` : '' }}</text>
+            <input
+              v-model="row[metric.key]"
+              class="input"
+              :type="metric.numeric ? 'digit' : 'text'"
+              :placeholder="metric.numeric ? '没有填 0' : '如 00:00'"
+            />
+          </view>
+        </view>
+      </view>
+      <view v-else-if="sec.type === 'text'" class="card">
+        <text class="section">{{ sec.title || '说明' }}</text>
+        <textarea
+          v-model="form.textValues[sec.textKey]"
+          class="textarea"
+          :placeholder="sec.textKey === 'abnormalities' ? '本班异常写在这里，没有填「无」' : '选填'"
+        />
+      </view>
+      <view v-else-if="isFactSection(sec.type)" class="card">
+        <text class="section">{{ sec.title || factSectionLabel(sec.type) }}</text>
+        <text class="hint">{{ factSectionCount(sec.type) }}</text>
+        <button class="btn-plain" size="mini" @tap="reloadFacts">刷新本班状态</button>
+      </view>
+      <view v-else-if="sec.type === 'leftovers'" class="card">
+        <text class="section">{{ sec.title || '遗留事项' }}</text>
+        <view v-for="(item, index) in form.leftovers" :key="item.id" class="leftover">
+          <input v-model="item.content" class="input" placeholder="事项，必填" />
+          <input v-model="item.owner" class="input" placeholder="责任人" />
+          <input v-model="item.dueText" class="input" placeholder="期限" />
+          <text class="remove" @tap="form.leftovers.splice(index, 1)">移除</text>
+        </view>
+        <button class="btn-plain" size="mini" @tap="addLeftover">添加事项</button>
+      </view>
     </view>
 
     <button class="btn" @tap="save(false)">{{ showFlow ? '暂存' : '保存' }}</button>
@@ -92,10 +129,22 @@ import {
   submitShiftEnergyReport,
 } from '@/utils/shiftEnergyReportBridge'
 import {
-  enabledTextSections,
+  enabledSections,
   resolveShiftReportTemplate,
+  templateEquipmentRunItems,
   templateHasSection,
 } from '@/utils/shiftReportTemplateBridge'
+import {
+  buildEquipmentRunRows,
+  equipmentRowFilled,
+  formatEquipmentRunLine,
+  mergeEquipmentRunFromPosts,
+  metricsOfKind,
+} from '@/utils/shiftEquipmentRun'
+import {
+  buildPostHandoverPrefill,
+  listSubmittedPostHandovers,
+} from '@/utils/shiftPostHandoverBridge'
 
 const editingId = ref('')
 const centers = listHandoverWorkCenters()
@@ -119,6 +168,7 @@ const form = reactive({
   assayRows: [],
   templateId: '',
   textValues: { abnormalities: '', remark: '' },
+  equipmentRows: empty.equipmentRows || [],
 })
 
 const currentTemplate = computed(() =>
@@ -127,34 +177,44 @@ const currentTemplate = computed(() =>
     workCenterId: form.workCenterId,
   }),
 )
-const showEnergy = computed(() => templateHasSection(currentTemplate.value, 'energy'))
-const showFeed = computed(() => templateHasSection(currentTemplate.value, 'feed_summary'))
-const showOutput = computed(() => templateHasSection(currentTemplate.value, 'output_summary'))
-const showAssay = computed(() => templateHasSection(currentTemplate.value, 'assay_summary'))
-const showCondition = computed(() => templateHasSection(currentTemplate.value, 'condition_note'))
-const showAlarm = computed(() => templateHasSection(currentTemplate.value, 'alarm_note'))
-const showPermit = computed(() => templateHasSection(currentTemplate.value, 'permit_note'))
-const showRunning = computed(() => templateHasSection(currentTemplate.value, 'running_orders'))
-const showPendingQc = computed(() => templateHasSection(currentTemplate.value, 'pending_qc'))
-const showPendingOutputs = computed(() => templateHasSection(currentTemplate.value, 'pending_outputs'))
-const showParams = computed(() => templateHasSection(currentTemplate.value, 'process_params'))
-const showTanks = computed(() => templateHasSection(currentTemplate.value, 'tank_levels'))
-const showChecks = computed(() => templateHasSection(currentTemplate.value, 'check_issues'))
-const showLeftovers = computed(() => templateHasSection(currentTemplate.value, 'leftovers'))
+const showEquipmentRun = computed(() => templateHasSection(currentTemplate.value, 'equipment_run'))
 const showFlow = computed(() => templateHasSection(currentTemplate.value, 'handover_flow'))
-const showStatus = computed(
-  () =>
-    showFeed.value ||
-    showOutput.value ||
-    showAssay.value ||
-    showRunning.value ||
-    showPendingQc.value ||
-    showPendingOutputs.value ||
-    showParams.value ||
-    showTanks.value ||
-    showChecks.value,
+const fillSections = computed(() =>
+  enabledSections(currentTemplate.value).filter(
+    (sec) => sec.type !== 'attendance' && sec.type !== 'handover_flow',
+  ),
 )
-const textSections = computed(() => enabledTextSections(currentTemplate.value))
+
+function isFactSection(type) {
+  return ['pending_outputs', 'process_params', 'check_issues'].includes(type)
+}
+
+function factSectionLabel(type) {
+  return {
+    pending_qc: '待质检',
+    pending_outputs: '待处置产出',
+    process_params: '过程参数',
+    check_issues: '点检巡检异常',
+  }[type] || '本班状态'
+}
+
+function factSectionCount(type) {
+  const facts = form.facts || {}
+  const map = {
+    pending_qc: (facts.pendingQc || []).length,
+    pending_outputs: (facts.pendingOutputs || []).length,
+    process_params: (facts.processParams || []).length,
+    check_issues: (facts.checkIssues || []).length,
+  }
+  return `${map[type] || 0} 条`
+}
+const postRows = computed(() =>
+  listSubmittedPostHandovers({
+    date: form.date,
+    shift: form.shift,
+    workCenterId: form.workCenterId,
+  }),
+)
 
 const shiftLabels = SHIFT_OPTIONS.map((row) => row.label)
 const centerLabels = centers.map((row) => row.name)
@@ -166,7 +226,10 @@ onLoad((query) => {
     uni.reLaunch({ url: '/pages/login/index' })
     return
   }
-  if (!query.id) return
+  if (!query.id) {
+    syncEquipmentRows(false)
+    return
+  }
   const row = getShiftEnergyReport(query.id)
   if (!row) {
     uni.showToast({ title: '记录不存在', icon: 'none' })
@@ -198,8 +261,43 @@ onLoad((query) => {
   form.feedRows = row.feedRows || []
   form.outputRows = row.outputRows || []
   form.assayRows = row.assayRows || []
+  form.equipmentRows = buildEquipmentRunRows(
+    templateEquipmentRunItems(currentTemplate.value, form.workCenterId),
+    row.equipmentRows,
+  )
   uni.setNavigationBarTitle({ title: '编辑班组交班' })
 })
+
+function equipmentSummary(item) {
+  return (item.equipmentRows || []).map((row) => formatEquipmentRunLine(row)).join('；')
+}
+
+function syncEquipmentRows(overwrite = false) {
+  if (!showEquipmentRun.value) {
+    form.equipmentRows = []
+    return
+  }
+  const base = buildEquipmentRunRows(
+    templateEquipmentRunItems(currentTemplate.value, form.workCenterId),
+    form.equipmentRows,
+  )
+  const merged = mergeEquipmentRunFromPosts(base, postRows.value)
+  form.equipmentRows = overwrite ? merged : base.map((row, i) => (equipmentRowFilled(row) ? row : merged[i]))
+}
+
+function applyPost() {
+  const prefill = buildPostHandoverPrefill(postRows.value)
+  if (prefill.abnormalities) form.textValues.abnormalities = prefill.abnormalities
+  const existed = new Set((form.leftovers || []).map((item) => item.sourcePostHandoverId).filter(Boolean))
+  prefill.leftovers.forEach((item) => {
+    if (!existed.has(item.sourcePostHandoverId)) form.leftovers.push(item)
+  })
+  syncEquipmentRows(true)
+  uni.showToast({
+    title: postRows.value.length ? `已带入 ${postRows.value.length} 条` : '暂无岗位交班',
+    icon: 'none',
+  })
+}
 
 function reloadFacts() {
   form.facts = collectHandoverFacts(form.date, form.shift, form.workCenterId)
@@ -220,8 +318,10 @@ function onCenter(event) {
   if (!editingId.value) {
     const next = buildEmptyShiftReportForm(form.workCenterId)
     form.leftovers = next.leftovers
+    form.equipmentRows = next.equipmentRows || []
   }
   reloadFacts()
+  syncEquipmentRows(false)
 }
 
 function addLeftover() {
@@ -238,14 +338,11 @@ function addLeftover() {
 function save(submit) {
   try {
     if (submit) {
-      if (showCondition.value && !String(form.conditionNote || '').trim()) {
-        throw new Error('请填写装置工况，无异常填「无」')
-      }
-      if (showAlarm.value && !String(form.alarmNote || '').trim()) {
-        throw new Error('请填写报警，无报警填「无」')
-      }
-      if (showPermit.value && !String(form.permitNote || '').trim()) {
-        throw new Error('请填写作业许可，无许可填「无」')
+      const abnormalOn = fillSections.value.some(
+        (sec) => sec.type === 'text' && sec.textKey === 'abnormalities',
+      )
+      if (abnormalOn && !String(form.textValues.abnormalities || '').trim()) {
+        throw new Error('请填写异常情况，无异常填「无」')
       }
     }
     const row = saveShiftEnergyReport(
@@ -319,8 +416,13 @@ function save(submit) {
   color: $text-secondary;
   font-size: 24rpx;
 }
-.leftover {
+.leftover,
+.device {
   margin-top: 16rpx;
+}
+.device-name {
+  display: block;
+  font-weight: 600;
 }
 .remove {
   color: #ff4d4f;

@@ -3,37 +3,72 @@
     <view class="card">
       <text class="section">{{ doc.date }} · {{ shiftLabel[doc.shift] }}</text>
       <text class="hint">{{ statusLabel[doc.status] || '草稿' }} · {{ doc.workCenterName || '—' }}</text>
-      <view v-if="showEnergy" class="row"><text class="label">用电</text><text>{{ doc.electricityKwh ?? '—' }} kWh</text></view>
-      <view v-if="showEnergy" class="row"><text class="label">蒸汽</text><text>{{ doc.steamTon ?? '—' }} t</text></view>
-      <view v-if="showEnergy" class="row"><text class="label">故障停时</text><text>{{ doc.downtimeHours ?? '—' }} h</text></view>
-      <view v-if="showCondition" class="row"><text class="label">装置工况</text><text>{{ doc.conditionNote || '—' }}</text></view>
-      <view v-if="showAlarm" class="row"><text class="label">报警</text><text>{{ doc.alarmNote || '—' }}</text></view>
-      <view v-if="showPermit" class="row"><text class="label">作业许可</text><text>{{ doc.permitNote || '—' }}</text></view>
       <view class="row"><text class="label">交班人</text><text>{{ doc.outgoingBy || '—' }} {{ doc.outgoingAt || '' }}</text></view>
       <view class="row"><text class="label">接班人</text><text>{{ doc.incomingBy || '—' }} {{ doc.incomingAt || '' }}</text></view>
       <view v-if="doc.rejectReason" class="row"><text class="label">退回原因</text><text>{{ doc.rejectReason }}</text></view>
     </view>
 
-    <view v-if="showStatus" class="card">
-      <text class="section">本班状态</text>
-      <text v-if="showFeed || showOutput || showAssay" class="hint">投料 {{ (doc.feedRows || []).length }} 种，产出 {{ (doc.outputRows || []).length }} 种，化验 {{ (doc.assayRows || []).length }} 单</text>
-      <text v-if="showRunning || showPendingQc" class="hint">执行中批次 {{ (doc.facts?.runningOrders || []).length }}，待质检 {{ (doc.facts?.pendingQc || []).length }}</text>
-      <text v-if="showParams || showTanks || showChecks" class="hint">过程参数 {{ (doc.facts?.processParams || []).length }}，罐体液位 {{ (doc.facts?.tankLevels || []).length }}，点检巡检异常 {{ (doc.facts?.checkIssues || []).length }}</text>
+    <view class="card">
+      <text class="section">岗位交班</text>
+      <text v-if="!postRows.length" class="hint">本班还没有已提交的岗位交班</text>
+      <view v-for="item in postRows" :key="item.id" class="leftover">
+        <text>{{ item.position }} · {{ item.reporter }} · {{ item.incomingBy || '未指定接班人' }}</text>
+        <text class="hint">异常 {{ item.textValues?.abnormalities || item.abnormalities || '—' }}</text>
+        <text v-if="(item.equipmentRows || []).length" class="hint">{{ (item.equipmentRows || []).map((row) => formatEquipmentRunLine(row)).join('；') }}</text>
+      </view>
     </view>
 
-    <view v-if="showLeftovers" class="card">
-      <text class="section">遗留事项</text>
-      <view v-if="!(doc.leftovers || []).length" class="hint">没有遗留事项</view>
-      <view v-for="item in doc.leftovers || []" :key="item.id" class="leftover">
-        <text>{{ item.content }}</text>
-        <text class="hint">{{ item.owner || '—' }} · {{ item.dueText || '—' }} · {{ item.status === 'closed' ? '已关闭' : '未关闭' }}</text>
-        <text
-          v-if="doc.status === 'received' && item.status !== 'closed'"
-          class="link"
-          @tap="closeItem(item)"
-        >
-          关闭
-        </text>
+    <view v-for="sec in fillSections" :key="sec.id || sec.type + (sec.textKey || '')">
+      <view v-if="sec.type === 'feed_summary'" class="card">
+        <text class="section">{{ sec.title || '投料汇总' }}</text>
+        <text class="hint">投料 {{ (doc.feedRows || []).length }} 种</text>
+      </view>
+      <view v-else-if="sec.type === 'output_summary'" class="card">
+        <text class="section">{{ sec.title || '产出汇总' }}</text>
+        <text class="hint">产出 {{ (doc.outputRows || []).length }} 种</text>
+      </view>
+      <view v-else-if="sec.type === 'assay_summary'" class="card">
+        <text class="section">{{ sec.title || '化验' }}</text>
+        <text class="hint">本班化验 {{ (doc.assayRows || []).length }} 单</text>
+        <text class="hint">待质检 {{ (doc.facts?.pendingQc || []).length }} 单</text>
+      </view>
+      <view v-else-if="sec.type === 'energy'" class="card">
+        <text class="section">{{ sec.title || '能耗与停时' }}</text>
+        <view class="row"><text class="label">用电</text><text>{{ doc.electricityKwh ?? '—' }} kWh</text></view>
+        <view class="row"><text class="label">蒸汽</text><text>{{ doc.steamTon ?? '—' }} t</text></view>
+        <view class="row"><text class="label">故障停时</text><text>{{ doc.downtimeHours ?? '—' }} h</text></view>
+        <view class="row"><text class="label">停时说明</text><text>{{ doc.downtimeReason || '—' }}</text></view>
+      </view>
+      <view v-else-if="sec.type === 'equipment_run'" class="card">
+        <text class="section">{{ sec.title || '设备运行' }}</text>
+        <view v-if="!(doc.equipmentRows || []).length" class="hint">没有设备运行记录</view>
+        <view v-for="row in doc.equipmentRows || []" :key="row.deviceId" class="leftover">
+          <text>{{ formatEquipmentRunLine(row) }}</text>
+          <text v-if="row.sourceReporter" class="hint">来源 {{ row.sourceReporter }}</text>
+        </view>
+      </view>
+      <view v-else-if="sec.type === 'text'" class="card">
+        <text class="section">{{ sec.title || '说明' }}</text>
+        <text>{{ doc.textValues?.[sec.textKey] || doc[sec.textKey] || '—' }}</text>
+      </view>
+      <view v-else-if="isFactSection(sec.type)" class="card">
+        <text class="section">{{ sec.title || factSectionLabel(sec.type) }}</text>
+        <text class="hint">{{ factSectionCount(sec.type) }}</text>
+      </view>
+      <view v-else-if="sec.type === 'leftovers'" class="card">
+        <text class="section">{{ sec.title || '遗留事项' }}</text>
+        <view v-if="!(doc.leftovers || []).length" class="hint">没有遗留事项</view>
+        <view v-for="item in doc.leftovers || []" :key="item.id" class="leftover">
+          <text>{{ item.content }}</text>
+          <text class="hint">{{ item.owner || '—' }} · {{ item.dueText || '—' }} · {{ item.status === 'closed' ? '已关闭' : '未关闭' }}</text>
+          <text
+            v-if="doc.status === 'received' && item.status !== 'closed'"
+            class="link"
+            @tap="closeItem(item)"
+          >
+            关闭
+          </text>
+        </view>
       </view>
     </view>
 
@@ -57,38 +92,54 @@ import {
   rejectShiftEnergyReport,
   submitShiftEnergyReport,
 } from '@/utils/shiftEnergyReportBridge'
-import { resolveShiftReportTemplate, templateHasSection } from '@/utils/shiftReportTemplateBridge'
+import { enabledSections, resolveShiftReportTemplate, templateHasSection } from '@/utils/shiftReportTemplateBridge'
+import { listSubmittedPostHandovers } from '@/utils/shiftPostHandoverBridge'
+import { formatEquipmentRunLine } from '@/utils/shiftEquipmentRun'
 
 const statusLabel = SHIFT_REPORT_STATUS_LABEL
 const shiftLabel = SHIFT_LABEL
 const docId = ref('')
 const doc = ref(null)
 const currentTemplate = computed(() => (doc.value ? resolveShiftReportTemplate(doc.value) : null))
-const showEnergy = computed(() => templateHasSection(currentTemplate.value, 'energy'))
-const showFeed = computed(() => templateHasSection(currentTemplate.value, 'feed_summary'))
-const showOutput = computed(() => templateHasSection(currentTemplate.value, 'output_summary'))
-const showAssay = computed(() => templateHasSection(currentTemplate.value, 'assay_summary'))
-const showCondition = computed(() => templateHasSection(currentTemplate.value, 'condition_note'))
-const showAlarm = computed(() => templateHasSection(currentTemplate.value, 'alarm_note'))
-const showPermit = computed(() => templateHasSection(currentTemplate.value, 'permit_note'))
-const showRunning = computed(() => templateHasSection(currentTemplate.value, 'running_orders'))
-const showPendingQc = computed(() => templateHasSection(currentTemplate.value, 'pending_qc'))
-const showParams = computed(() => templateHasSection(currentTemplate.value, 'process_params'))
-const showTanks = computed(() => templateHasSection(currentTemplate.value, 'tank_levels'))
-const showChecks = computed(() => templateHasSection(currentTemplate.value, 'check_issues'))
-const showLeftovers = computed(() => templateHasSection(currentTemplate.value, 'leftovers'))
 const showFlow = computed(() => templateHasSection(currentTemplate.value, 'handover_flow'))
-const showStatus = computed(
-  () =>
-    showFeed.value ||
-    showOutput.value ||
-    showAssay.value ||
-    showRunning.value ||
-    showPendingQc.value ||
-    showParams.value ||
-    showTanks.value ||
-    showChecks.value,
+const postRows = computed(() =>
+  doc.value
+    ? listSubmittedPostHandovers({
+        date: doc.value.date,
+        shift: doc.value.shift,
+        workCenterId: doc.value.workCenterId,
+      })
+    : [],
 )
+const fillSections = computed(() =>
+  enabledSections(currentTemplate.value).filter(
+    (sec) => sec.type !== 'attendance' && sec.type !== 'handover_flow',
+  ),
+)
+
+function isFactSection(type) {
+  return ['pending_outputs', 'process_params', 'check_issues'].includes(type)
+}
+
+function factSectionLabel(type) {
+  return {
+    pending_qc: '待质检',
+    pending_outputs: '待处置产出',
+    process_params: '过程参数',
+    check_issues: '点检巡检异常',
+  }[type] || '本班状态'
+}
+
+function factSectionCount(type) {
+  const facts = doc.value?.facts || {}
+  const map = {
+    pending_qc: (facts.pendingQc || []).length,
+    pending_outputs: (facts.pendingOutputs || []).length,
+    process_params: (facts.processParams || []).length,
+    check_issues: (facts.checkIssues || []).length,
+  }
+  return `${map[type] || 0} 条`
+}
 
 function reload() {
   doc.value = getShiftEnergyReport(docId.value)
