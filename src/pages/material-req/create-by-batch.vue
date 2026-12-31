@@ -74,6 +74,7 @@ import { defaultPickWarehouse, enrichLineWithStock } from '@/utils/inventoryStoc
 import { applyShipPlace, defaultShipPlace } from '@/utils/shipPlace'
 import { listAppliedBatchNos, submitMaterialRequisition } from '@/store/materialRequisitionStore'
 import { getUser } from '@/utils/auth'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 const receiveDefault = defaultShipPlace('tank')
 
@@ -184,7 +185,7 @@ function buildBatchLines(orders) {
         itemId: feed.itemId || '',
         itemCode: feed.itemCode || feed.itemId || '',
         itemName: feed.itemName || '',
-        specModel: feed.specModel || '',
+        specModel: resolveLiveSpec(feed) || feed.specModel || '',
         unit: feed.unit || order.unit || 'kg',
         suggestedQty: suggested,
         shipQty: patch.shipQty != null ? patch.shipQty : suggested,

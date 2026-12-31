@@ -6,6 +6,7 @@ import {
   mergeMaterialLinesWithSources,
 } from '@/utils/workOrderEbomMaterials'
 import { createMobileMaterialReqSeed } from '@/mock/mobileMaterialReqSeed'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 const STORAGE_KEY = 'i_doms_mobile_material_reqs'
 const SEED_VERSION_KEY = 'i_doms_mobile_material_reqs_seed_v'
@@ -219,7 +220,10 @@ function enrichRequisition(row) {
 export function submitMaterialRequisition(payload) {
   const isMulti = payload.mode === 'batch-work-order' || payload.mode === 'sales-order'
   const mergeFn = isMulti ? mergeMaterialLinesWithSources : mergeMaterialLines
-  const lines = mergeFn(payload.lines || [])
+  const lines = mergeFn(payload.lines || []).map((line) => ({
+    ...line,
+    specModel: resolveLiveSpec(line) || line.specModel || '',
+  }))
   if (!lines.length) {
     return { ok: false, message: '请至少添加一条领料明细' }
   }
@@ -272,7 +276,7 @@ export function submitMaterialRequisition(payload) {
         itemCode: line.itemCode,
         itemName: line.itemName,
         itemType: line.itemType || '物料',
-        specModel: line.specModel,
+        specModel: resolveLiveSpec(line) || line.specModel,
         specAttr: line.specAttr || '',
         material: line.material,
         drawingNo: line.drawingNo,
@@ -315,7 +319,7 @@ export function submitMaterialRequisition(payload) {
     salesOrderNo: payload.salesOrderNo || '',
     productName: payload.productName || '',
     productCode: payload.productCode || '',
-    specModel: payload.specModel || '',
+    specModel: resolveLiveSpec(payload) || payload.specModel || '',
     material: payload.material || '',
     drawingNo: payload.drawingNo || '',
     orderCategory: payload.orderCategory || '',

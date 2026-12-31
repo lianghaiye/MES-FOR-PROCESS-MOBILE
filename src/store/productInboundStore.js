@@ -7,6 +7,7 @@ import { appendInboundFromMiniProgram, getInboundOrderById } from '@/utils/inbou
 import { getInboundTaskById } from '@/utils/inboundTaskStore'
 import { generateFinishedInboundReqNo, formatDateTime } from '@/utils/productInboundNo'
 import { mergeProductInboundLinesWithSources } from '@/utils/productInboundHelpers'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 const STORAGE_KEY = 'i_doms_mobile_finished_inbounds'
 const LEGACY_STORAGE_KEY = 'i_doms_mobile_product_inbounds'
@@ -299,7 +300,10 @@ export function getFinishedInboundApplicationById(id) {
 export function submitProductInbound(payload) {
   const isBatch = payload.mode === 'batch-work-order'
   const mergeFn = isBatch ? mergeProductInboundLinesWithSources : (lines) => lines
-  const lines = mergeFn((payload.lines || []).filter((line) => line.itemCode))
+  const lines = mergeFn((payload.lines || []).filter((line) => line.itemCode)).map((line) => ({
+    ...line,
+    specModel: resolveLiveSpec(line) || line.specModel || '',
+  }))
   if (!lines.length) {
     return { ok: false, message: '请添加入库产品' }
   }
@@ -375,7 +379,7 @@ export function submitProductInbound(payload) {
         itemType: line.itemType || '产品',
         materialType: line.materialType || '',
         inboundType: line.inboundType || '',
-        specModel: line.specModel,
+        specModel: resolveLiveSpec(line) || line.specModel,
         specAttr: line.specAttr || '',
         material: line.material,
         drawingNo: line.drawingNo,
@@ -415,7 +419,8 @@ export function submitProductInbound(payload) {
     salesOrderNo: payload.salesOrderNo || '',
     productName: payload.productName || lines[0]?.itemName || '',
     productCode: payload.productCode || lines[0]?.itemCode || '',
-    specModel: payload.specModel || lines[0]?.specModel || '',
+    specModel:
+      resolveLiveSpec(payload) || payload.specModel || resolveLiveSpec(lines[0] || {}) || lines[0]?.specModel || '',
     material: payload.material || lines[0]?.material || '',
     drawingNo: payload.drawingNo || lines[0]?.drawingNo || '',
     orderCategory: payload.orderCategory || '',

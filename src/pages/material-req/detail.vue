@@ -67,7 +67,7 @@
           <text class="line-code">{{ line.itemCode }}</text>
         </view>
         <view class="line-sub line-meta">
-          <text>规格：{{ line.specModel || '—' }}</text>
+          <text>规格：{{ displayLineSpec(line) }}</text>
         </view>
         <view class="line-sub">
           <text>{{ placeText(line) }}</text>
@@ -92,6 +92,7 @@
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { getMaterialRequisitionById } from '@/store/materialRequisitionStore'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 const record = ref(null)
 
@@ -121,6 +122,10 @@ const batchNos = computed(() => {
     .filter(Boolean)
   return [...new Set([...fromLines, ...fromCode])]
 })
+
+function displayLineSpec(line) {
+  return resolveLiveSpec(line) || line?.specModel || '—'
+}
 
 function modeLabel(mode) {
   if (mode === 'quick') return '快速领料'

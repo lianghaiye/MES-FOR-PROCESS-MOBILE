@@ -1,6 +1,7 @@
 import { createInboundLineId } from '@/utils/productInboundNo'
 import { resolveDefaultFinishedWarehouse } from '@/utils/warehouseBridge'
 import { resolveInboundTypeByProduct, resolveProductInboundKind } from '@/utils/resolveInboundType'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 /** 从已完成工单解析成品入库行（单产品） */
 export function resolveWorkOrderProductLine(workOrder) {
@@ -19,7 +20,16 @@ export function resolveWorkOrderProductLine(workOrder) {
     id: createInboundLineId(),
     itemCode: workOrder.productCode || workOrder.raw?.materialCode || '',
     itemName: workOrder.productName || workOrder.name || '',
-    specModel: workOrder.raw?.specModel || workOrder.specModel || workOrder.spec || '',
+    specModel:
+      resolveLiveSpec({
+        ...(workOrder.raw || {}),
+        ...workOrder,
+        productCode: workOrder.productCode || workOrder.raw?.materialCode || '',
+        itemCode: workOrder.productCode || workOrder.raw?.materialCode || '',
+      }) ||
+      workOrder.specModel ||
+      workOrder.raw?.specModel ||
+      '',
     specAttr: workOrder.raw?.specAttr || '',
     material: workOrder.material || workOrder.raw?.material || '',
     drawingNo: workOrder.drawingNo || workOrder.raw?.drawingNo || '',
@@ -47,7 +57,7 @@ export function createProductInboundLine(product, qty = 1) {
     id: createInboundLineId(),
     itemCode: product.code,
     itemName: product.name,
-    specModel: product.spec || product.specModel || '',
+    specModel: resolveLiveSpec(product) || product.specModel || product.spec || '',
     specAttr: product.specAttr || '',
     material: product.material || '',
     drawingNo: product.drawingNo || '',

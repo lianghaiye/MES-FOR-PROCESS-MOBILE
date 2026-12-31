@@ -1,4 +1,5 @@
 import { generateOutboundDocNo, formatDateTime } from '@/utils/materialRequisitionNo'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 export const OUTBOUND_STORAGE_KEY = 'i_doms_outbound_orders'
 
@@ -103,6 +104,7 @@ export function appendOutboundFromRequisition(payload) {
   const mappedLines = payload.lineItems.map((line) =>
     createOutboundLine({
       ...line,
+      specModel: resolveLiveSpec(line) || line.specModel || '',
       shipQty: Number(line.shipQty) || 0,
       shipWarehouse:
         String(line.shipWarehouse || payload.warehouse || '').trim() || '未指定仓库',

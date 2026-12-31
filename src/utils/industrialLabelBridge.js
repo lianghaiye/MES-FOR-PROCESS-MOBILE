@@ -3,6 +3,8 @@
  * 支持按 SN / 销售单号查询、装牌确认
  */
 
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
+
 const STORAGE_KEY = 'i_doms_industrial_labels_v1'
 const SALES_STORAGE_KEY = 'i_doms_sales_orders'
 const MOBILE_SEED_FLAG = 'i_doms_mobile_industrial_label_seed_v1'
@@ -270,6 +272,14 @@ function enrichLabel(label) {
   return {
     ...label,
     customerName: meta.customerName || label.customerName || '',
+    specModel:
+      resolveLiveSpec({
+        ...label,
+        itemCode: label.productCode || label.itemCode,
+        productCode: label.productCode,
+      }) ||
+      label.specModel ||
+      '',
   }
 }
 
@@ -287,7 +297,7 @@ export function searchIndustrialLabels(keyword = '') {
   ensureMobileIndustrialLabelSeed()
   const kw = String(keyword || '').trim().toLowerCase()
   const state = loadLabelState()
-  let rows = state.labels.filter((l) => l.status !== '作废')
+  let rows = state.labels.filter((l) => l.status !== '作废').map(enrichLabel)
   if (kw) {
     rows = rows.filter((l) => {
       const blob = [
@@ -303,7 +313,7 @@ export function searchIndustrialLabels(keyword = '') {
       return blob.includes(kw)
     })
   }
-  return rows.map(enrichLabel).sort((a, b) => String(b.regTime || '').localeCompare(String(a.regTime || '')))
+  return rows.sort((a, b) => String(b.regTime || '').localeCompare(String(a.regTime || '')))
 }
 
 export function listLabelsBySalesOrder(salesOrderNo) {
@@ -388,7 +398,11 @@ export function listNameplateOrderTasks(filters = {}) {
     const customerName = meta.customerName || rows[0]?.customerName || ''
 
     if (kw) {
-      const blob = [orderNo, customerName, ...products.map((p) => `${p.productName} ${p.productCode}`)]
+      const blob = [
+        orderNo,
+        customerName,
+        ...products.map((p) => `${p.productName} ${p.productCode} ${p.specModel || ''}`),
+      ]
         .join(' ')
         .toLowerCase()
       if (!blob.includes(kw)) return

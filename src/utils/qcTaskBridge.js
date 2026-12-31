@@ -19,6 +19,7 @@ import {
   showsQcQtyDisposition,
   validateDispositionQty,
 } from '@/utils/qcDisposition'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 export const QC_TASK_STORAGE_KEY = 'i_doms_qc_tasks'
 export const QC_TASK_STORAGE_VERSION = 3
@@ -251,9 +252,11 @@ function ensureConclusionField(fields = [], sheetConclusionOptionItems) {
 }
 
 function hydrateLine(line = {}, bizScope) {
+  const specModel = resolveLiveSpec(line) || line.specModel || ''
   if (Array.isArray(line.templateFields) && line.templateFields.length) {
     return {
       ...line,
+      specModel,
       productName: line.productName || line.itemName,
       templateFields: ensureConclusionField(
         line.templateFields,
@@ -266,6 +269,7 @@ function hydrateLine(line = {}, bizScope) {
   if (tpl?.fields?.length) {
     return {
       ...line,
+      specModel,
       productName: line.productName || line.itemName,
       templateId: line.templateId || tpl.id,
       templateName: line.templateName || tpl.name,
@@ -280,6 +284,7 @@ function hydrateLine(line = {}, bizScope) {
   }
   return {
     ...line,
+    specModel,
     productName: line.productName || line.itemName,
     templateName: line.templateName || '系统通用模板',
     templateFields: buildSystemFields(line.sheetConclusionOptionItems, inspectQty, bizScope),

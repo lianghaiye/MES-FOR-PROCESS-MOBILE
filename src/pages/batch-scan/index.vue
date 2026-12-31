@@ -37,6 +37,7 @@ import { findInboundLineByBatchNo } from '@/utils/inboundBridge'
 import { findStockBatchByNo } from '@/utils/stocktakeBridge'
 import { resolveBatchAssayDisplay } from '@/utils/batchAssayDisplay'
 import { resolveBatchScanSource } from '@/utils/batchScanSource'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 const scanText = ref('')
 const result = ref(null)
@@ -84,7 +85,18 @@ function resolve() {
     itemName: stockBatch?.itemName || processBatch?.itemName || inbound?.line?.itemName || '',
     itemCode: stockBatch?.itemCode || processBatch?.itemCode || inbound?.line?.itemCode || '',
     specModel:
-      stockBatch?.attrs?.specModel || inbound?.line?.specModel || inbound?.line?.specAttr || '',
+      resolveLiveSpec({
+        itemCode: stockBatch?.itemCode || processBatch?.itemCode || inbound?.line?.itemCode || '',
+        itemId: inbound?.line?.itemId || processBatch?.itemId || '',
+        specModel:
+          stockBatch?.attrs?.specModel || inbound?.line?.specModel || inbound?.line?.specAttr || '',
+        spec: stockBatch?.attrs?.spec || '',
+        model: stockBatch?.attrs?.model || '',
+      }) ||
+      stockBatch?.attrs?.specModel ||
+      inbound?.line?.specModel ||
+      inbound?.line?.specAttr ||
+      '',
     status:
       stockBatch?.status ||
       processBatch?.status ||

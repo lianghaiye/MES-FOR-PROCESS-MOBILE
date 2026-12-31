@@ -2,6 +2,7 @@ import { buildMockPickableWorkOrders } from '@/mock/materialRequisitionSeed'
 import { buildMockCompletedWorkOrders } from '@/mock/productInboundSeed'
 import { listMaterialRequisitions } from '@/store/materialRequisitionStore'
 import { listProductInbounds } from '@/store/productInboundStore'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 const WORK_ORDER_SOURCES = [
   { key: 'production', storageKey: 'i_doms_work_orders', field: 'orders', category: '生产工单' },
@@ -132,7 +133,7 @@ function normalizeProductionOrder(row, sourceKey, defaultCategory) {
     name: row.name || row.workOrderName || row.productName || '',
     productName: row.productName || row.itemName || row.name || '',
     productCode: row.materialCode || row.itemCode || row.productCode || '',
-    specModel: row.specModel || row.spec || '',
+    specModel: resolveLiveSpec(row) || row.specModel || row.spec || '',
     material: row.material || '',
     drawingNo: row.drawingNo || '',
     salesOrderNo: row.salesOrderNo || row.sourceOrderNo || '',
@@ -162,7 +163,7 @@ function normalizeDisassemblyOrder(row) {
     name: row.name || row.workOrderName || row.itemName || '',
     productName: row.itemName || row.productName || row.name || '',
     productCode: row.itemCode || row.materialCode || '',
-    specModel: row.specModel || row.spec || '',
+    specModel: resolveLiveSpec(row) || row.specModel || row.spec || '',
     material: row.material || '',
     drawingNo: row.drawingNo || '',
     salesOrderNo: row.salesOrderNo || row.sourceOrderNo || '',

@@ -8,7 +8,7 @@
       <text v-if="removable" class="line-del" @tap="$emit('remove')">删除</text>
     </view>
     <view class="line-meta">
-      <text>规格：{{ line.specModel || '—' }}</text>
+      <text>规格：{{ displaySpec }}</text>
     </view>
 
     <view v-if="showWarehouse" class="warehouse-row">
@@ -78,6 +78,7 @@ import { computed } from 'vue'
 import WarehouseSelectField from '@/components/common/WarehouseSelectField.vue'
 import { enrichLineWithStock } from '@/utils/inventoryStockBridge'
 import { shipPlaces } from '@/utils/shipPlace'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 const props = defineProps({
   line: { type: Object, required: true },
@@ -86,6 +87,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:line', 'remove'])
+
+const displaySpec = computed(() => resolveLiveSpec(props.line) || props.line.specModel || '—')
 
 const currentKind = computed(() => {
   if (props.line.placeKind === 'tank' || props.line.placeKind === 'warehouse') return props.line.placeKind

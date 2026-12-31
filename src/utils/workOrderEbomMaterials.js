@@ -1,6 +1,7 @@
 import { createLineId } from '@/utils/materialRequisitionNo'
 import { enrichLinesWithStock, resolvePickWarehouseForItem } from '@/utils/inventoryStockBridge'
 import { resolveLineBlankSizeText } from '@/utils/blankSizeDisplay'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 function pickBlankSizeFields(source = {}) {
   const blankSize = source.blankSize || null
@@ -39,7 +40,7 @@ function flattenMaterialTree(materials = [], scheduleQty = 1, acc = []) {
       id: mat.id || createLineId(),
       itemCode: mat.code || mat.materialCode || '',
       itemName: mat.name || mat.itemName || '',
-      specModel: mat.spec || mat.specModel || '',
+      specModel: resolveLiveSpec(mat) || mat.specModel || mat.spec || '',
       material: mat.material || '',
       drawingNo: mat.drawingNo || '',
       ...pickBlankSizeFields(mat),
@@ -65,7 +66,7 @@ function fromComponentLines(lines = [], scheduleQty = 1) {
       id: line.id || createLineId(),
       itemCode: line.itemCode || line.materialCode || '',
       itemName: line.itemName || '',
-      specModel: line.specModel || '',
+      specModel: resolveLiveSpec(line) || line.specModel || '',
       material: line.material || '',
       drawingNo: line.drawingNo || '',
       ...pickBlankSizeFields(line),
@@ -89,7 +90,7 @@ function fromBomLineItems(bom, scheduleQty = 1) {
       id: line.id || `bom-line-${index}`,
       itemCode: line.materialCode || line.itemCode || '',
       itemName: line.itemName || '',
-      specModel: line.specModel || '',
+      specModel: resolveLiveSpec(line) || line.specModel || '',
       material: line.material || '',
       drawingNo: line.drawingNo || '',
       ...pickBlankSizeFields(line),
@@ -111,7 +112,7 @@ function fromDisassemblyEbomTree(nodes = [], scheduleQty = 1, acc = []) {
       id: node.id || createLineId(),
       itemCode: node.materialCode || '',
       itemName: node.materialName || '',
-      specModel: node.specModel || '',
+      specModel: resolveLiveSpec(node) || node.specModel || '',
       material: node.material || '',
       drawingNo: node.drawingNo || '',
       ...pickBlankSizeFields(node),
@@ -157,7 +158,7 @@ export function createManualMaterialLine(item, qty = 1, warehouse) {
         id: createLineId(),
         itemCode: item.code || item.itemCode || '',
         itemName: item.name || item.itemName || '',
-        specModel: item.spec || item.specModel || '',
+        specModel: resolveLiveSpec(item) || item.spec || item.specModel || '',
         material: item.material || '',
         drawingNo: item.drawingNo || '',
         ...pickBlankSizeFields(item),

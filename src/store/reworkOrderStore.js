@@ -6,6 +6,7 @@ import {
   withDefaultProcesses,
 } from '@/mock/workOrderBridge'
 import { appendReworkMobileTasks } from '@/mock/disassemblyTasks'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 const STORAGE_KEY = 'i_doms_rework_orders'
 const SEED_VERSION_KEY = 'i_doms_rework_orders_seed_v'
@@ -410,7 +411,14 @@ export function listReworkableWorkOrders({
     if (!matchDateRange(o, dateRange)) return false
     if (!matchOrderType(o, orderType)) return false
     if (!kw) return true
-    const blob = [o.code, o.productName, o.productCode, o.specModel, o.drawingNo, o.workCenter]
+    const blob = [
+      o.code,
+      o.productName,
+      o.productCode,
+      resolveLiveSpec(o) || o.specModel,
+      o.drawingNo,
+      o.workCenter,
+    ]
       .join(' ')
       .toLowerCase()
     return blob.includes(kw)
@@ -492,7 +500,7 @@ export function createReworkOrderFromWorkOrder(payload = {}) {
     workOrderCategory: wo.orderCategory || '生产工单',
     productName: wo.productName || '',
     productCode: wo.productCode || wo.materialCode || '',
-    specModel: wo.specModel || '',
+    specModel: resolveLiveSpec(wo) || wo.specModel || '',
     material: wo.material || '',
     drawingNo: wo.drawingNo || '',
     workCenter: wo.workCenter || '',

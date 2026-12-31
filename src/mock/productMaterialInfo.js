@@ -15,13 +15,38 @@ function loadJson(key, field) {
   }
 }
 
+export function composeSpec(record = {}) {
+  const spec = String(record.spec || '').trim()
+  const model = String(record.model || '').trim()
+  if (spec && model) return `${spec}/${model}`
+  const specModel = String(record.specModel || '').trim()
+  if (specModel) return specModel
+  return spec || model
+}
+
+export function resolveLiveSpec(record = {}) {
+  const ids = [record.itemId, record.productId, record.materialId]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+  const codes = [record.itemCode, record.productCode, record.materialCode, record.code]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+  if (!ids.length && !codes.length && record.id) ids.push(String(record.id).trim())
+  const list = loadProductMaterialItems()
+  const master =
+    list.find((item) => ids.includes(String(item.id || '')) || codes.includes(String(item.code || ''))) ||
+    null
+  if (master?.spec) return master.spec
+  return composeSpec(record)
+}
+
 function mapProduct(p) {
   return {
     id: p.id,
     itemType: '产品',
     name: p.name,
     code: p.code,
-    spec: p.specModel || '',
+    spec: composeSpec(p),
     material: p.material || '',
     drawingNo: p.drawingNo || '',
     materialType: p.materialType || '',
@@ -35,7 +60,7 @@ function mapMaterial(m) {
     itemType: '物料',
     name: m.name,
     code: m.code,
-    spec: m.specModel || '',
+    spec: composeSpec(m),
     material: m.material || '',
     drawingNo: m.drawingNo || '',
     materialType: m.materialType || '',

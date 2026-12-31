@@ -501,7 +501,12 @@ export function loadWarehouseStockLines(warehouse) {
       itemCode: b.itemCode || '',
       itemName: b.itemName || master.name || b.itemCode,
       itemType: b.itemType || master.itemType || '物料',
-      specModel: attrs.specModel || attrs.spec || master.specModel || master.spec || '',
+      specModel: (() => {
+        const parts = [master.spec, master.model].map((v) => String(v || '').trim()).filter(Boolean)
+        return parts.length
+          ? parts.join('/')
+          : attrs.specModel || attrs.spec || master.specModel || master.spec || ''
+      })(),
       material: attrs.material || master.material || '',
       variantSummary:
         attrs.variantSummary ||
@@ -544,7 +549,12 @@ export function resolveScanToLines(warehouse, scannedCode) {
           itemCode: b.itemCode || code,
           itemName: b.itemName || master.name || code,
           itemType: b.itemType || master.itemType || '物料',
-          specModel: attrs.specModel || attrs.spec || master.specModel || master.spec || '',
+          specModel: (() => {
+        const parts = [master.spec, master.model].map((v) => String(v || '').trim()).filter(Boolean)
+        return parts.length
+          ? parts.join('/')
+          : attrs.specModel || attrs.spec || master.specModel || master.spec || ''
+      })(),
           material: attrs.material || master.material || '',
           variantSummary:
             attrs.variantSummary ||
@@ -572,7 +582,10 @@ export function resolveScanToLines(warehouse, scannedCode) {
           itemCode: master.code || code,
           itemName: master.name || code,
           itemType: master.itemType || '物料',
-          specModel: master.specModel || master.spec || '',
+          specModel: (() => {
+            const parts = [master.spec, master.model].map((v) => String(v || '').trim()).filter(Boolean)
+            return parts.length ? parts.join('/') : master.specModel || master.spec || ''
+          })(),
           material: master.material || '',
           variantSummary:
             master.variantSummary || formatVariantSummary(master.variantValues) || '',

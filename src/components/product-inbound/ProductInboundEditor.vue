@@ -8,7 +8,7 @@
       <text v-if="removable" class="line-del" @tap="$emit('remove')">删除</text>
     </view>
     <view class="line-meta">
-      <text>规格：{{ line.specModel || '—' }}</text>
+      <text>规格：{{ displaySpec }}</text>
       <text>材质：{{ line.material || '—' }}</text>
       <text>图号：{{ line.drawingNo || '—' }}</text>
     </view>
@@ -52,6 +52,7 @@
 import { computed } from 'vue'
 import WarehouseSelectField from '@/components/common/WarehouseSelectField.vue'
 import { getFinishedInboundWarehouseOptions } from '@/utils/warehouseBridge'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 const props = defineProps({
   line: { type: Object, required: true },
@@ -62,6 +63,7 @@ const props = defineProps({
 const emit = defineEmits(['update:line', 'remove'])
 
 const warehouseOptions = computed(() => getFinishedInboundWarehouseOptions(props.workCenter))
+const displaySpec = computed(() => resolveLiveSpec(props.line) || props.line.specModel || '—')
 
 function patchLine(partial) {
   emit('update:line', { ...props.line, ...partial })

@@ -7,6 +7,7 @@ import {
   assignBatchScanDemoBatchNos,
   buildBatchScanInboundDemoOrders,
 } from '@/mock/batchScanInboundSeed'
+import { resolveLiveSpec } from '@/mock/productMaterialInfo'
 
 export const INBOUND_STORAGE_KEY = 'i_doms_inbound_orders'
 
@@ -151,7 +152,7 @@ function snapshotWorkOrders(workOrders = []) {
     code: wo.code || wo.workOrderCode || '',
     productName: wo.productName || wo.name || '',
     productCode: wo.productCode || wo.materialCode || '',
-    specModel: wo.specModel || wo.spec || '',
+    specModel: resolveLiveSpec(wo) || wo.specModel || wo.spec || '',
     material: wo.material || '',
     drawingNo: wo.drawingNo || '',
     bom: wo.bom || wo.bomLabel || '',
@@ -201,6 +202,7 @@ export function appendInboundFromMiniProgram(payload) {
       })
     return createInboundLine({
       ...line,
+      specModel: resolveLiveSpec(line) || line.specModel || '',
       qty: Number(line.qty) || 0,
       warehouse: String(line.warehouse || payload.warehouse || '').trim(),
       inboundType,
@@ -323,7 +325,7 @@ export function createInboundFromQcTask(task) {
       createInboundLine({
         itemCode: line.itemCode || '',
         itemName: line.itemName || line.productName || '',
-        specModel: line.specModel || '',
+        specModel: resolveLiveSpec(line) || line.specModel || '',
         unit: line.unit || 'kg',
         qty,
         warehouse,
